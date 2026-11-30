@@ -391,7 +391,8 @@ td[data-c="ass"],td[data-c="equ"],td[data-c="tai"]{padding-left:2px!important;pa
     <button class="app-tab" id="tab-qualite" data-fam="production" onclick="showScreen('qualite')">Qualité</button>
     <button class="app-tab" id="tab-ach-fourns" data-fam="achats_logistique" onclick="showScreen('ach-fourns')">Fournisseurs</button>
     <button class="app-tab" id="tab-ach-cdes" data-fam="achats_logistique" onclick="showScreen('ach-cdes')">Commandes fournisseur</button>
-    <button class="app-tab" id="tab-ach-receptions" data-fam="achats_logistique" onclick="showScreen('ach-receptions')">Réceptions</button>
+    <button class="app-tab" id="tab-ach-receptions" data-fam="achats_logistique" onclick="showScreen('ach-receptions')">Bons de réception</button>
+    <button class="app-tab" id="tab-ach-sorties" data-fam="achats_logistique" onclick="showScreen('ach-sorties')">Bons de sortie</button>
     <button class="app-tab" id="tab-ach-stock" data-fam="achats_logistique" onclick="showScreen('ach-stock')">Stock</button>
     <button class="app-tab" id="tab-ach-articles" data-fam="achats_logistique" onclick="showScreen('ach-articles')">Base articles</button>
     <button class="app-tab" id="tab-bl" data-fam="achats_logistique" onclick="showScreen('bl')">Bons de livraison</button>
@@ -1913,7 +1914,7 @@ let _derniereSaisie = 0;
 let _dernierCheck = 0;
 let _checkEnCours = false;
 
-const ERP_BUILD = '30/11/2026-s';
+const ERP_BUILD = '30/11/2026-t';
 window.__ERP_BUILD=ERP_BUILD; window.__ERP_TAB=Math.random().toString(36).slice(2,8);   // identifie cet onglet dans la liste des sessions connectées
 let _evtLog=[];
 function _evt(m){ try{ _evtLog.push(new Date().toLocaleTimeString('fr-FR')+' '+m); if(_evtLog.length>40) _evtLog=_evtLog.slice(-40); }catch(e){} }
@@ -2873,11 +2874,11 @@ const DEFAULT_DROITS = {
 const FAMILLES_NAV = {
   pilotage:          ['planning','dashboard'],
   production:        ['suivi-prod','qualite'],
-  achats_logistique: ['ach-fourns','ach-cdes','ach-receptions','ach-stock','ach-articles','bl','ach-previsionnel','ach-reappro'],   // ach-* = écrans de la page Achats ; leur accès suit le droit « achats »
+  achats_logistique: ['ach-fourns','ach-cdes','ach-receptions','ach-sorties','ach-stock','ach-articles','bl','ach-previsionnel','ach-reappro'],   // ach-* = écrans de la page Achats ; leur accès suit le droit « achats »
   equipes:           ['heures']
 };
 // Écran → famille de menu (le planning global est une vue du Suivi production ; « retours » est dans l'en-tête, hors famille)
-const FAMILLE_DE = {dashboard:'pilotage',planning:'pilotage',renseignement:'pilotage','suivi-prod':'production','planning-global':'production',qualite:'production',aleas:'production',stock:'achats_logistique',bl:'achats_logistique',achats:'achats_logistique','ach-stock':'achats_logistique','ach-cdes':'achats_logistique','ach-fourns':'achats_logistique','ach-receptions':'achats_logistique','ach-articles':'achats_logistique','ach-previsionnel':'achats_logistique','ach-reappro':'achats_logistique',heures:'equipes'};
+const FAMILLE_DE = {dashboard:'pilotage',planning:'pilotage',renseignement:'pilotage','suivi-prod':'production','planning-global':'production',qualite:'production',aleas:'production',stock:'achats_logistique',bl:'achats_logistique',achats:'achats_logistique','ach-stock':'achats_logistique','ach-cdes':'achats_logistique','ach-fourns':'achats_logistique','ach-receptions':'achats_logistique','ach-sorties':'achats_logistique','ach-articles':'achats_logistique','ach-previsionnel':'achats_logistique','ach-reappro':'achats_logistique',heures:'equipes'};
 const _derniereDeFamille = {};
 
 let _currentUser = null;   // { login, nom, profil, droits:{} }
@@ -4848,7 +4849,7 @@ function closeModal(id){document.getElementById(id).classList.remove('show');}
 // Dernière action de l'utilisateur (clic / clavier) : sert à distinguer un vrai changement de page d'un saut automatique
 let _derniereAction = 0, _navLock = null, _navLog = [];
 ['pointerdown','keydown'].forEach(ev=>document.addEventListener(ev,()=>{ _derniereAction=Date.now(); },true));
-const ACH_ECRANS = ['stock','cdes','fourns','receptions','articles','previsionnel','reappro'];   // écrans de achats.html affichés dans l'ERP
+const ACH_ECRANS = ['stock','cdes','fourns','receptions','sorties','articles','previsionnel','reappro'];   // écrans de achats.html affichés dans l'ERP
 function showScreen(id){
   if(id==='achats') id='ach-cdes';
   // Pendant un rechargement automatique des données, aucun saut de page non voulu par l'utilisateur
