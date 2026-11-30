@@ -52,7 +52,9 @@ html.embed #sync-pill{position:fixed;right:14px;bottom:10px;z-index:60;box-shado
 .metric-v.warn{color:var(--orange)}.metric-v.alert{color:var(--red)}.metric-v.ok{color:var(--green)}
 .metric-sub{font-size:10px;color:var(--text3);margin-top:1px}
 .toolbar{display:flex;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap}
-.search-wrap{position:relative;flex:1;max-width:320px}
+.tb-date{font-size:12px;color:var(--text2);display:flex;align-items:center;gap:5px;white-space:nowrap}
+.tb-date input.btn{width:132px;padding:6px 8px}
+.search-wrap{position:relative;flex:1 1 200px;min-width:170px;max-width:340px}
 .search-wrap input{width:100%;padding:7px 10px 7px 32px;border:1px solid var(--border);border-radius:8px;font-family:inherit;font-size:13px;background:var(--surface);color:var(--text)}
 .search-wrap input:focus{outline:none;border-color:var(--blue)}
 .search-icon{position:absolute;left:10px;top:50%;transform:translateY(-50%);color:var(--text3);font-size:13px;pointer-events:none}
@@ -344,7 +346,8 @@ body.ro .toolbar .btn-primary,body.ro .btn-red,body.ro button[onclick^="openEdit
 <div class="app-tabs">
   <button class="app-tab active" id="tab-cdes" onclick="showTab('cdes')">📋 Commandes fournisseur</button>
   <button class="app-tab" id="tab-fourns" onclick="showTab('fourns')">🏢 Fournisseurs</button>
-  <button class="app-tab" id="tab-receptions" onclick="showTab('receptions')">🚚 Réceptions</button>
+  <button class="app-tab" id="tab-receptions" onclick="showTab('receptions')">🚚 Bons de réception</button>
+  <button class="app-tab" id="tab-sorties" onclick="showTab('sorties')">📤 Bons de sortie</button>
   <button class="app-tab" id="tab-stock" onclick="showTab('stock')">📦 Stock</button>
   <button class="app-tab" id="tab-articles" onclick="showTab('articles')">🗂️ Base articles</button>
   <button class="app-tab" id="tab-previsionnel" onclick="showTab('previsionnel')">📈 Prévisionnel</button>
@@ -416,36 +419,30 @@ body.ro .toolbar .btn-primary,body.ro .btn-red,body.ro button[onclick^="openEdit
 <!-- ══ RÉCEPTIONS ══ -->
 <div class="screen" id="screen-receptions">
   <div class="toolbar no-print">
+    <div class="search-wrap">
+      <span class="search-icon">🔍</span>
+      <input type="text" id="recep-search" placeholder="Rechercher…" title="Recherche : n° BR, n° BL fournisseur, commande, article, date (27/11/2026)" oninput="renderReceptions()"/>
+    </div>
+    <input type="text" id="recep-fil-fourn" class="btn" list="dl-recep-fourn" autocomplete="off" placeholder="Fournisseur…" style="min-width:130px;width:160px;text-align:left" oninput="renderReceptions()"/>
+    <datalist id="dl-recep-fourn"></datalist>
+    <select class="btn" id="recep-periode" onchange="onRecepPeriodeChange()">
+      <option value="tout">Toute la période</option>
+      <option value="mois">Ce mois-ci</option>
+      <option value="mois_prec">Mois dernier</option>
+      <option value="30j">30 derniers jours</option>
+      <option value="annee">Cette année</option>
+      <option value="personnalise">Dates personnalisées</option>
+    </select>
+    <label class="tb-date">du <input type="date" id="recep-debut" class="btn" onchange="recepDatesSaisies()"/></label>
+    <label class="tb-date">au <input type="date" id="recep-fin" class="btn" onchange="recepDatesSaisies()"/></label>
+    <button class="btn" onclick="recepReinitialiser()" title="Efface la recherche et les filtres">✕ Réinitialiser</button>
+    <button class="btn" onclick="recepRecharger()" title="Relit les bons de réception enregistrés sur le serveur">↻ Recharger</button>
+    <button class="btn" onclick="exporterReceptions()" title="Télécharge la liste affichée (une ligne par article reçu) au format Excel / CSV">⬇ Export (CSV)</button>
+    <span style="flex:1"></span>
     <button class="btn btn-primary" onclick="openNewReception()">+ Nouvelle réception</button>
-    <button class="btn" onclick="recepAllerAuxBons()" title="Retrouver un bon de réception déjà créé : par n° BR, date ou fournisseur">📄 Bons de réception</button>
   </div>
   <div class="metrics" id="recep-metrics" style="margin-bottom:12px"></div>
-
-  <div id="recep-bons" style="background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px 16px;margin-bottom:22px">
-    <div style="font-size:12px;font-weight:700;color:var(--text2);text-transform:uppercase;letter-spacing:.05em;margin-bottom:10px">📄 Bons de réception réalisés — recherche</div>
-    <div class="toolbar no-print" style="margin-bottom:10px;flex-wrap:wrap;gap:8px">
-      <div class="search-wrap" style="min-width:260px;flex:1">
-        <span class="search-icon">🔍</span>
-        <input type="text" id="recep-search" placeholder="N° BR, n° BL fournisseur, commande, date (27/11/2026), article…" oninput="renderReceptions()"/>
-      </div>
-      <input type="text" id="recep-fil-fourn" class="btn" list="dl-recep-fourn" autocomplete="off" placeholder="Fournisseur…" style="min-width:180px;text-align:left" oninput="renderReceptions()"/>
-      <datalist id="dl-recep-fourn"></datalist>
-      <select class="btn" id="recep-periode" onchange="onRecepPeriodeChange()">
-        <option value="tout">Toute la période</option>
-        <option value="mois">Ce mois-ci</option>
-        <option value="mois_prec">Mois dernier</option>
-        <option value="30j">30 derniers jours</option>
-        <option value="annee">Cette année</option>
-        <option value="personnalise">Dates personnalisées</option>
-      </select>
-      <label style="font-size:12px;color:var(--text2);display:flex;align-items:center;gap:5px">du <input type="date" id="recep-debut" class="btn" onchange="recepDatesSaisies()"/></label>
-      <label style="font-size:12px;color:var(--text2);display:flex;align-items:center;gap:5px">au <input type="date" id="recep-fin" class="btn" onchange="recepDatesSaisies()"/></label>
-      <button class="btn" onclick="recepReinitialiser()" title="Efface la recherche et les filtres">✕ Réinitialiser</button>
-      <button class="btn" onclick="recepRecharger()" title="Relit les bons de réception enregistrés sur le serveur">↻ Recharger</button>
-      <button class="btn" onclick="exporterReceptions()" title="Télécharge la liste affichée (une ligne par article reçu) au format Excel / CSV">⬇ Export Excel (CSV)</button>
-    </div>
-    <div id="recep-list"></div>
-  </div>
+  <div id="recep-list"></div>
 
   <div style="font-size:11px;font-weight:600;color:var(--text2);text-transform:uppercase;letter-spacing:.05em;margin:4px 0 8px">Prévisionnel de réception</div>
   <div class="toolbar no-print" style="margin-bottom:10px">
@@ -495,6 +492,35 @@ body.ro .toolbar .btn-primary,body.ro .btn-red,body.ro button[onclick^="openEdit
     </table>
   </div>
 
+</div>
+<!-- ══ BONS DE SORTIE ══ -->
+<div class="screen" id="screen-sorties">
+  <div class="toolbar no-print">
+    <div class="search-wrap">
+      <span class="search-icon">🔍</span>
+      <input type="text" id="sortie-search" placeholder="Rechercher…" title="Recherche : n° BS, article, chantier, demandeur, date (27/11/2026)" oninput="renderSorties()"/>
+    </div>
+    <select class="btn" id="sortie-fil-chantier" onchange="renderSorties()"><option value="">Tous chantiers</option></select>
+    <input type="text" id="sortie-fil-dem" class="btn" list="dl-sortie-dem" autocomplete="off" placeholder="Demandeur…" style="min-width:130px;width:140px;text-align:left" oninput="renderSorties()"/>
+    <datalist id="dl-sortie-dem"></datalist>
+    <select class="btn" id="sortie-periode" onchange="onSortiePeriodeChange()">
+      <option value="tout">Toute la période</option>
+      <option value="mois">Ce mois-ci</option>
+      <option value="mois_prec">Mois dernier</option>
+      <option value="30j">30 derniers jours</option>
+      <option value="annee">Cette année</option>
+      <option value="personnalise">Dates personnalisées</option>
+    </select>
+    <label class="tb-date">du <input type="date" id="sortie-debut" class="btn" onchange="sortieDatesSaisies()"/></label>
+    <label class="tb-date">au <input type="date" id="sortie-fin" class="btn" onchange="sortieDatesSaisies()"/></label>
+    <button class="btn" onclick="sortieReinitialiser()" title="Efface la recherche et les filtres">✕ Réinitialiser</button>
+    <button class="btn" onclick="sortieRecharger()" title="Relit les bons de sortie enregistrés sur le serveur">↻ Recharger</button>
+    <button class="btn" onclick="exporterSorties()" title="Télécharge la liste affichée (une ligne par article sorti) au format Excel / CSV">⬇ Export (CSV)</button>
+    <span style="flex:1"></span>
+    <button class="btn btn-primary" onclick="openNewSortie()">+ Nouveau bon de sortie</button>
+  </div>
+  <div class="metrics" id="sortie-metrics" style="margin-bottom:12px"></div>
+  <div id="sortie-list"></div>
 </div>
 <!-- ══ STOCK ══ -->
 <div class="screen" id="screen-stock">
@@ -932,6 +958,44 @@ body.ro .toolbar .btn-primary,body.ro .btn-red,body.ro button[onclick^="openEdit
     </div>
   </div>
 </div>
+<!-- ══ MODAL NOUVEAU BON DE SORTIE ══ -->
+<div class="modal-bg" id="modal-sortie">
+  <div class="modal" style="width:780px">
+    <h2 id="msx-titre">Nouveau bon de sortie</h2>
+    <datalist id="dl-sx-articles"></datalist><datalist id="dl-sx-chantiers"></datalist><datalist id="dl-sx-demandeurs"></datalist>
+    <div style="font-size:11px;font-weight:600;color:var(--text2);text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px">Articles sortis du stock</div>
+    <div class="table-wrap" style="margin-bottom:8px">
+      <table class="stock-table" style="table-layout:fixed;min-width:0">
+        <thead><tr><th>Article *</th><th style="width:100px">Quantité *</th><th style="width:210px">Emplacement (disponible)</th><th style="width:44px"></th></tr></thead>
+        <tbody id="sx-lignes"></tbody>
+      </table>
+    </div>
+    <div style="margin-bottom:14px"><button class="btn btn-sm" type="button" onclick="ajouterLigneSortie()">+ Ajouter un article</button></div>
+    <div class="field-2">
+      <div class="field"><label>Date *</label><input type="date" id="sx-date"/></div>
+      <div class="field"><label>Chantier *</label><input type="text" id="sx-chantier" list="dl-sx-chantiers" autocomplete="off" placeholder="Rechercher un chantier…"/></div>
+    </div>
+    <div class="field-2">
+      <div class="field"><label>Demandeur *</label><input type="text" id="sx-demandeur" list="dl-sx-demandeurs" autocomplete="off" placeholder="Nom de la personne qui demande"/></div>
+      <div class="field"><label>Éditeur du bon <span style="text-transform:none;font-weight:400;color:var(--text3)">(automatique)</span></label><input type="text" id="sx-editeur" readonly style="background:var(--bg);color:var(--text2)"/></div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" onclick="closeModal('modal-sortie')">Annuler</button>
+      <button class="btn btn-primary" id="sx-valider" onclick="saveSortie()">✓ Valider le bon de sortie</button>
+    </div>
+  </div>
+</div>
+<!-- ══ MODAL IMPRESSION BON DE SORTIE ══ -->
+<div class="modal-bg" id="modal-print-bs" onclick="if(event.target===this)closeModal('modal-print-bs')">
+  <div class="modal" style="width:720px;max-width:98vw">
+    <h2 id="mpbs-title">Bon de sortie</h2>
+    <div id="mpbs-body"></div>
+    <div class="modal-footer no-print">
+      <button class="btn" onclick="closeModal('modal-print-bs')">Fermer</button>
+      <button class="btn btn-primary" onclick="imprimerDocument(document.getElementById('mpbs-body').innerHTML, document.getElementById('mpbs-title').textContent)">🖨 Imprimer / PDF</button>
+    </div>
+  </div>
+</div>
 <!-- ══ MODAL IMPRESSION BON DE RÉCEPTION ══ -->
 <div class="modal-bg" id="modal-print-bl" onclick="if(event.target===this)closeModal('modal-print-bl')">
   <div class="modal" style="width:720px;max-width:98vw">
@@ -1107,6 +1171,7 @@ let state = {
   chantiers: [],
   articles_stock: [], // Articles du stock ERP pour liaison
   emplacements: [],   // { id, code, libelle, parentId }
+  sorties: [],        // { id, numero, date, chantierId, chantierNom, demandeur, creePar, created_at, lignes:[{designation, type, articleId, unite, quantite, emplacementId}] }
   receptions: [],     // { id, cdeId, cdeNum, fournId, fournNom, blNumero, blDate, date, lignes:[...], created_at }
   transferts: [],      // { id, date, designation, quantite, emplacementSourceId, emplacementDestId, note }
   emplacements_defaut: [], // { designation, emplacementId } — emplacement mémorisé par article, proposé automatiquement à la réception
@@ -1141,6 +1206,7 @@ async function init() {
   renderCdes();
   renderFourns();
   renderReceptions();
+  renderSorties();
   renderRecapCommandes();
   renderPrevisionnel();
   renderStock();
@@ -1157,6 +1223,7 @@ async function loadChantiers() {
     if (r.ok && r.data) {
       state.chantiers = r.data.chantiers||[];
       state.articles_stock = r.data.stock||[];
+      state.employes = (r.data.employes||[]).filter(e=>!e.inactif);
     }
   } catch(e) { console.warn('loadChantiers:', e); }
 }
@@ -1173,6 +1240,7 @@ async function loadData() {
         state.stock_mp     = r.stock_mp     || [];
         state.emplacements = r.emplacements || [];
         state.receptions   = r.receptions   || [];
+        state.sorties      = r.sorties      || [];
         state.transferts    = r.transferts   || [];
         state.emplacements_defaut = r.emplacements_defaut || [];
         state.articles      = r.articles     || [];
@@ -1210,7 +1278,7 @@ function majBandeauEtat() {
 async function reessayerChargement() {
   setSyncPill('saving','Chargement…');
   const ok = await loadData();
-  if (ok) { try { populateFournSelects(); populateChantierSelects(); renderCdes(); renderFourns(); renderReceptions(); renderRecapCommandes(); renderPrevisionnel(); renderStock(); renderArticles(); renderMetrics(); renderReappro(); } catch(e) { console.warn(e); } setSyncPill('ok','Synchronisé'); toast('✅ Données relues sur le serveur'); }
+  if (ok) { try { populateFournSelects(); populateChantierSelects(); renderCdes(); renderFourns(); renderReceptions(); renderSorties(); renderRecapCommandes(); renderPrevisionnel(); renderStock(); renderArticles(); renderMetrics(); renderReappro(); } catch(e) { console.warn(e); } setSyncPill('ok','Synchronisé'); toast('✅ Données relues sur le serveur'); }
   else setSyncPill('error','Non chargé');
 }
 // Un seul enregistrement à la fois : si l'utilisateur enchaîne les saisies, un seul envoi (le plus récent) part ensuite — plus léger, et jamais dans le désordre.
@@ -1256,13 +1324,18 @@ async function _saveDataUneFois() {
     const res = await fetch(APPS_SCRIPT_URL, {method:'POST',headers:{'Content-Type':'text/plain'}, signal: ctl ? ctl.signal : undefined,
       body:JSON.stringify({action:'saveAchats',data:{
         commandes:state.commandes,fournisseurs:state.fournisseursInternes,stock_mp:state.stock_mp,
-        emplacements:state.emplacements,receptions:state.receptions,transferts:state.transferts,
+        emplacements:state.emplacements,receptions:state.receptions,sorties:state.sorties,transferts:state.transferts,
         emplacements_defaut:state.emplacements_defaut,
         articles:state.articles,rebuts:state.rebuts,previsions_conso:state.previsions_conso,corrections_stock:state.corrections_stock
       }})
     });
     const r = await res.json();
     _dernierRetour = r;
+    if (Array.isArray(r.sorties_recuperees) && r.sorties_recuperees.length) {
+      const connus = new Set(state.sorties.map(x=>x.id));
+      const nouveaux = r.sorties_recuperees.filter(x=>x && !connus.has(x.id));
+      if (nouveaux.length) { state.sorties.push(...nouveaux); try { renderSorties(); } catch(e) {} toast('ℹ ' + nouveaux.length + ' bon(s) de sortie déjà enregistrés par ailleurs ont été ajoutés à cette page'); }
+    }
     if (Array.isArray(r.receptions_recuperees) && r.receptions_recuperees.length) {
       // Des bons existent sur le serveur mais cette page ne les connaissait pas (page ouverte trop longtemps / copie périmée) : on les ajoute ici
       const connus = new Set(state.receptions.map(x=>x.id));
@@ -1297,6 +1370,7 @@ function showTab(id) {
   document.getElementById('tab-'+id).classList.add('active');
   if (id==='reappro') { try { renderReappro(); } catch(e) { console.warn(e); } }
   if (id==='previsionnel') { try { renderPrevEcran(); } catch(e) { console.warn(e); } }
+  if (id==='sorties') { try { renderSorties(); } catch(e) { console.warn(e); } }
 }
 // Aller sur un autre écran : en mode intégré, c'est l'ERP qui change d'onglet (la barre d'onglets est la sienne)
 function allerEcran(id) { if (EMBED) { try { window.parent.postMessage({type:'achats-aller', ecran:id}, location.origin); } catch(e) {} } else showTab(id); }
@@ -2668,10 +2742,6 @@ function recepReinitialiser(){
   ['recep-search','recep-fil-fourn','recep-debut','recep-fin'].forEach(id=>{ const e=document.getElementById(id); if (e) e.value=''; });
   document.getElementById('recep-periode').value = 'tout';
   renderReceptions();
-}
-function recepAllerAuxBons(){
-  const z = document.getElementById('recep-bons'); if (z) z.scrollIntoView({behavior:'smooth', block:'start'});
-  setTimeout(()=>{ const i=document.getElementById('recep-search'); if (i) i.focus(); }, 250);
 }
 async function recepRecharger(){
   if (_saveEnCours || _saveEnFile || _saveEchec) { alert('Un enregistrement est en cours ou a échoué : attendez qu\'il soit terminé avant de recharger (sinon des saisies seraient perdues).'); return; }
@@ -4262,6 +4332,303 @@ function saveRebut() {
   closeModal('modal-rebut');
   saveData(); renderArticles(); renderStock();
   toast('♻️ Mise au rebut enregistrée');
+}
+// ═══ BONS DE SORTIE ═══════════════════════════════════════════════════════
+// Un bon de sortie retire du stock des articles pour un chantier, à la demande d'une personne. Il garde la trace : article, quantité,
+// emplacement, date (modifiable), chantier, demandeur et éditeur (la personne connectée, automatique). Jamais supprimé par une page périmée (cf. serveur).
+const SORTIE_HORS_CHANTIER = '__atelier', SORTIE_HORS_CHANTIER_NOM = 'Hors chantier (atelier)';
+let _sxNb = 0, _sxEnvoi = false;
+function genNumeroBS() {
+  const annee = new Date().getFullYear();
+  const re = new RegExp('^BS-'+annee+'-(\\d+)$','i');
+  let max = 0;
+  state.sorties.forEach(x=>{ const m = String(x.numero||'').trim().match(re); if (m) max = Math.max(max, parseInt(m[1],10)); });
+  return `BS-${annee}-${String(max+1).padStart(3,'0')}`;
+}
+// Articles pouvant être sortis = ceux qui ont du stock (standards regroupés par désignation ; temporaires par article / projet)
+function articlesSortables() {
+  const map = new Map();
+  state.stock_mp.filter(s=>s.statut==='en_stock' && (Number(s.quantite)||0)>0.001).forEach(s=>{
+    const tmp = s.type==='temporaire';
+    const key = tmp ? 'T|'+(s.articleId || normaliserDesignation(s.designation)+'|'+(s.chantier_id||'')) : 'S|'+normaliserDesignation(s.designation);
+    let e = map.get(key);
+    if (!e) {
+      e = { key, designation: s.designation, type: tmp?'temporaire':'standard', articleId: s.articleId||'', chantierId: tmp?(s.chantier_id||''):'', chantierNom: tmp?(s.chantier_nom||''):'', unite: s.unite||'', total: 0, parEmpl: {} };
+      e.label = tmp ? s.designation+' — temporaire ('+(s.chantier_nom||'projet')+')' : s.designation;
+      map.set(key, e);
+    }
+    const q = Number(s.quantite)||0; e.total += q; const id = s.emplacementId||''; e.parEmpl[id] = (e.parEmpl[id]||0)+q;
+    if (!e.unite) e.unite = s.unite||''; if (!e.articleId && s.articleId) e.articleId = s.articleId;
+  });
+  return [...map.values()].sort((a,b)=>a.label.localeCompare(b.label,'fr',{sensitivity:'base'}));
+}
+function trouverArticleSortable(txt) {
+  const n = recepNorm(txt); if (!n) return null;
+  const tous = articlesSortables();
+  return tous.find(a=>recepNorm(a.label)===n) || (() => { const c = tous.filter(a=>recepNorm(a.label).includes(n)); return c.length===1 ? c[0] : null; })();
+}
+function lotCorrespondSortie(s, e) {
+  if (s.statut!=='en_stock') return false;
+  if (e.type==='temporaire') {
+    if (s.type!=='temporaire') return false;
+    return e.articleId ? s.articleId===e.articleId : (normaliserDesignation(s.designation)===normaliserDesignation(e.designation) && (s.chantier_id||'')===e.chantierId);
+  }
+  return s.type!=='temporaire' && normaliserDesignation(s.designation)===normaliserDesignation(e.designation);
+}
+// Retire une quantité du stock à un emplacement (lots les plus anciens d'abord) ; renvoie la quantité réellement retirée
+function debiterStockSortie(e, empId, quantite) {
+  const lots = state.stock_mp.filter(s=>lotCorrespondSortie(s,e) && (s.emplacementId||'')===empId)
+    .sort((a,b)=>String(a.entree||a.created_at||'').localeCompare(String(b.entree||b.created_at||'')));
+  let reste = quantite;
+  for (const l of lots) { if (reste<=0.001) break; const pris = Math.min(reste, Number(l.quantite)||0); l.quantite = (Number(l.quantite)||0)-pris; reste -= pris; }
+  state.stock_mp = state.stock_mp.filter(s=>!(lotCorrespondSortie(s,e) && (s.emplacementId||'')===empId && (Number(s.quantite)||0)<=0.001));
+  return quantite - Math.max(reste,0);
+}
+function openNewSortie() {
+  if (!state._chargeOk) { toast('Données non chargées : rechargez la page'); return; }
+  document.getElementById('dl-sx-articles').innerHTML = articlesSortables().map(a=>`<option value="${esc(a.label)}">`).join('');
+  document.getElementById('dl-sx-chantiers').innerHTML = [SORTIE_HORS_CHANTIER_NOM, ...state.chantiers.map(c=>c.nom)].filter(Boolean).map(n=>`<option value="${esc(n)}">`).join('');
+  const noms = new Set(); (state.employes||[]).forEach(e=>{ const n=((e.prenom||'')+' '+(e.nom||'')).trim(); if (n) noms.add(n); }); state.sorties.forEach(x=>{ if (x.demandeur) noms.add(x.demandeur); });
+  document.getElementById('dl-sx-demandeurs').innerHTML = [...noms].sort((a,b)=>a.localeCompare(b,'fr',{sensitivity:'base'})).map(n=>`<option value="${esc(n)}">`).join('');
+  document.getElementById('sx-date').value = isoLocal(new Date());
+  document.getElementById('sx-chantier').value = '';
+  document.getElementById('sx-demandeur').value = '';
+  document.getElementById('sx-editeur').value = (_user && (_user.nom || _user.login)) || '';
+  const n = genNumeroBS(); const t = document.getElementById('msx-titre'); t.textContent = 'Nouveau bon de sortie — '+n; t.dataset.auto = n;
+  document.getElementById('sx-lignes').innerHTML = ''; _sxNb = 0;
+  ajouterLigneSortie();
+  document.getElementById('modal-sortie').classList.add('show');
+  setTimeout(()=>{ const i=document.getElementById('sx-art-1'); if (i) i.focus(); }, 50);
+}
+function ajouterLigneSortie() {
+  const i = ++_sxNb; const tr = document.createElement('tr'); tr.id = 'sx-l-'+i;
+  tr.innerHTML = `<td><input type="text" id="sx-art-${i}" list="dl-sx-articles" autocomplete="off" placeholder="Rechercher un article en stock…" oninput="onSortieArticle(${i})" onchange="onSortieArticle(${i},true)" style="width:100%"/><div id="sx-info-${i}" style="font-size:11px;margin-top:3px;color:var(--text3)"></div></td>
+    <td><input type="number" id="sx-qte-${i}" min="0" step="0.01" style="width:100%;text-align:right;font-family:'DM Mono',monospace" oninput="onSortieEmpl(${i})"/></td>
+    <td><select id="sx-empl-${i}" onchange="onSortieEmpl(${i})" style="width:100%"><option value="">—</option></select></td>
+    <td><button class="btn btn-sm btn-red" type="button" onclick="supprimerLigneSortie(${i})" title="Retirer cette ligne">✕</button></td>`;
+  document.getElementById('sx-lignes').appendChild(tr);
+}
+function supprimerLigneSortie(i) {
+  const tbody = document.getElementById('sx-lignes');
+  if (tbody.children.length<=1) { ['sx-art-','sx-qte-'].forEach(p=>{ const e=document.getElementById(p+i); if (e) e.value=''; }); onSortieArticle(i); return; }
+  const tr = document.getElementById('sx-l-'+i); if (tr) tr.remove();
+}
+function onSortieArticle(i, fin) {
+  const inp = document.getElementById('sx-art-'+i), sel = document.getElementById('sx-empl-'+i), info = document.getElementById('sx-info-'+i);
+  const a = trouverArticleSortable(inp.value);
+  inp.dataset.key = a ? a.key : '';
+  if (!a) { sel.innerHTML = '<option value="">—</option>'; info.style.color = inp.value.trim()?'var(--red)':'var(--text3)'; info.textContent = inp.value.trim() ? 'Aucun article en stock ne correspond : choisissez-en un dans la liste.' : ''; return; }
+  if (fin && recepNorm(inp.value)!==recepNorm(a.label)) inp.value = a.label;   // saisie partielle → libellé complet
+  const ids = Object.entries(a.parEmpl).filter(([,q])=>q>0.001);
+  sel.innerHTML = (ids.length===1 ? '' : '<option value="">— Choisir —</option>') + ids.map(([id,q])=>`<option value="${esc(id)}">${esc(id?libelleEmplacement(id):'Non localisé')} (${fmtQte(q)} ${esc(a.unite)})</option>`).join('');
+  info.style.color = 'var(--green)'; info.textContent = '✓ Stock total : '+fmtQte(a.total)+' '+(a.unite||'');
+  onSortieEmpl(i);
+}
+function onSortieEmpl(i) {
+  const inp = document.getElementById('sx-art-'+i), info = document.getElementById('sx-info-'+i); if (!inp || !inp.dataset.key) return;
+  const a = articlesSortables().find(x=>x.key===inp.dataset.key); if (!a) return;
+  const empId = document.getElementById('sx-empl-'+i).value, q = parseFloat(document.getElementById('sx-qte-'+i).value)||0;
+  const dispo = a.parEmpl[empId]||0;
+  if (empId!=='' || document.getElementById('sx-empl-'+i).options.length===1) {
+    const trop = q>dispo+0.001;
+    info.style.color = trop ? 'var(--red)' : 'var(--green)';
+    info.textContent = trop ? '⚠ Seulement '+fmtQte(dispo)+' '+(a.unite||'')+' disponible à cet emplacement' : '✓ Stock total : '+fmtQte(a.total)+' '+(a.unite||'')+' · disponible ici : '+fmtQte(dispo);
+  }
+}
+function lignesSortieSaisies() {
+  const out = [];
+  document.querySelectorAll('#sx-lignes tr').forEach(tr=>{
+    const i = tr.id.replace('sx-l-','');
+    const txt = document.getElementById('sx-art-'+i).value.trim(), q = parseFloat(document.getElementById('sx-qte-'+i).value)||0;
+    if (!txt && !q) return;
+    const key = document.getElementById('sx-art-'+i).dataset.key||'';
+    out.push({ i, txt, quantite:q, key, empId: document.getElementById('sx-empl-'+i).value, article: key ? articlesSortables().find(x=>x.key===key) : null });
+  });
+  return out;
+}
+function sortieConfirmeeServeur(id) {
+  const r = _dernierRetour;
+  if (r && Array.isArray(r.sorties_ids)) return r.sorties_ids.indexOf(id) >= 0;
+  return !_saveEchec;      // ancien serveur (sans contrôle de relecture)
+}
+async function saveSortie() {
+  if (_sxEnvoi) return;
+  if (!state._chargeOk) {
+    toast('Lecture des données…'); await loadData();
+    if (!state._chargeOk) { alert('⚠ Impossible d\'enregistrer : les données n\'ont pas pu être lues sur le serveur' + (state._chargeErreur ? ' (' + state._chargeErreur + ')' : '') + '.\n\nRien n\'a été créé. Rechargez la page (Ctrl+F5) ou reconnectez-vous, puis recommencez.'); return; }
+  }
+  const lignes = lignesSortieSaisies();
+  if (!lignes.length) { alert('Ajoutez au moins un article avec sa quantité.'); return; }
+  for (const l of lignes) {
+    if (!l.article) { alert('« '+(l.txt||'(vide)')+' » : choisissez un article en stock dans la liste.'); return; }
+    if (l.quantite<=0) { alert('Quantité invalide pour « '+l.article.label+' ».'); return; }
+    if (!l.empId && Object.keys(l.article.parEmpl).length) { alert('Choisissez l\'emplacement de prélèvement pour « '+l.article.label+' ».'); return; }
+  }
+  const date = document.getElementById('sx-date').value;
+  if (!date) { alert('La date est obligatoire.'); return; }
+  const chTxt = document.getElementById('sx-chantier').value.trim();
+  let chantierId = '', chantierNom = '';
+  if (recepNorm(chTxt)===recepNorm(SORTIE_HORS_CHANTIER_NOM)) { chantierId = SORTIE_HORS_CHANTIER; chantierNom = SORTIE_HORS_CHANTIER_NOM; }
+  else { const c = state.chantiers.find(x=>recepNorm(x.nom)===recepNorm(chTxt)) || (() => { const m = chTxt ? state.chantiers.filter(x=>recepNorm(x.nom).includes(recepNorm(chTxt))) : []; return m.length===1 ? m[0] : null; })(); if (c) { chantierId = c.id; chantierNom = c.nom; } }
+  if (!chantierId) { alert('Choisissez un chantier dans la liste (ou « '+SORTIE_HORS_CHANTIER_NOM+' »).'); return; }
+  const demandeur = document.getElementById('sx-demandeur').value.trim();
+  if (!demandeur) { alert('Le nom du demandeur est obligatoire.'); return; }
+  // Contrôle du disponible, cumulé par article et emplacement
+  const cumul = {};
+  for (const l of lignes) {
+    const k = l.article.key+'|'+l.empId; cumul[k] = (cumul[k]||0) + l.quantite;
+    const dispo = l.article.parEmpl[l.empId]||0;
+    if (cumul[k]>dispo+0.001 && !confirm('« '+l.article.label+' » : seulement '+fmtQte(dispo)+' '+(l.article.unite||'')+' disponible à cet emplacement pour '+fmtQte(cumul[k])+' demandé(s). Sortir quand même ?')) return;
+  }
+  let numero = document.getElementById('msx-titre').dataset.auto || genNumeroBS();
+  if (state.sorties.some(x=>x.numero===numero)) numero = genNumeroBS();       // numéro pris entre-temps (autre poste)
+  const sortie = {
+    id: uid(), numero, date, chantierId, chantierNom, demandeur,
+    creePar: document.getElementById('sx-editeur').value.trim() || (_user && (_user.nom || _user.login)) || '',
+    created_at: new Date().toISOString(),
+    lignes: lignes.map(l=>({ designation: l.article.designation, type: l.article.type, articleId: l.article.articleId||'', chantierId: l.article.chantierId||'', unite: l.article.unite||'', quantite: l.quantite, emplacementId: l.empId })),
+    open: false,
+  };
+  lignes.forEach(l=>{ debiterStockSortie(l.article, l.empId, l.quantite); });
+  state.sorties.unshift(sortie);
+  renderSorties(); try { renderStock(); renderArticles(); renderReappro(); } catch(e) { console.warn(e); }
+  _sxEnvoi = true;
+  const btn = document.getElementById('sx-valider');
+  if (btn) { btn.disabled = true; btn.dataset.txt = btn.textContent; btn.textContent = '⏳ Enregistrement sur le serveur…'; }
+  let okSrv = false;
+  try { await saveData(); okSrv = sortieConfirmeeServeur(sortie.id); }
+  finally { _sxEnvoi = false; if (btn) { btn.disabled = false; btn.textContent = btn.dataset.txt || '✓ Valider le bon de sortie'; } }
+  closeModal('modal-sortie');
+  if (okSrv) { toast('✅ Bon de sortie '+sortie.numero+' enregistré — stock mis à jour'); openPrintBS(sortie.id); }
+  else alert('⚠ ATTENTION : le bon de sortie '+sortie.numero+' n\'est PAS encore enregistré sur le serveur.\n\nMotif : ' + (_saveErreur || 'non confirmé') + '\n\nLe bon est conservé dans cette page et la page réessaie toute seule toutes les 15 secondes. NE FERMEZ PAS la page tant que le bandeau rouge est affiché.');
+}
+// ── Historique : recherche / chantier / demandeur / dates ──
+function onSortiePeriodeChange() {
+  const p = document.getElementById('sortie-periode').value;
+  if (p !== 'personnalise') { const [a,b] = recepPeriodeBornes(p); document.getElementById('sortie-debut').value = a; document.getElementById('sortie-fin').value = b; }
+  renderSorties();
+}
+function sortieDatesSaisies() { document.getElementById('sortie-periode').value = 'personnalise'; renderSorties(); }
+function sortieReinitialiser() {
+  ['sortie-search','sortie-fil-chantier','sortie-fil-dem','sortie-debut','sortie-fin'].forEach(id=>{ const e=document.getElementById(id); if (e) e.value=''; });
+  document.getElementById('sortie-periode').value = 'tout'; renderSorties();
+}
+async function sortieRecharger() {
+  if (_saveEnCours || _saveEnFile || _saveEchec) { alert('Un enregistrement est en cours ou a échoué : attendez qu\'il soit terminé avant de recharger (sinon des saisies seraient perdues).'); return; }
+  setSyncPill('saving','Chargement…');
+  const ok = await loadData(); renderSorties(); try { renderStock(); renderReceptions(); } catch(e) {}
+  if (!ok) { setSyncPill('error','Non chargé'); alert('⚠ Lecture impossible sur le serveur : ' + (state._chargeErreur || 'erreur inconnue') + '.'); return; }
+  setSyncPill('ok','Synchronisé'); toast('↻ '+state.sorties.length+' bon(s) de sortie lus sur le serveur');
+}
+function sortieNumero(x) { return x.numero || '—'; }
+function sortiesFiltrees() {
+  const q = recepNorm(document.getElementById('sortie-search')?.value||'');
+  const [d0,d1] = [document.getElementById('sortie-debut')?.value||'', document.getElementById('sortie-fin')?.value||''];
+  const ch = document.getElementById('sortie-fil-chantier')?.value||'';
+  const dm = recepNorm(document.getElementById('sortie-fil-dem')?.value||'');
+  return state.sorties.filter(x=>{
+    const dt = String(x.date||'').slice(0,10);
+    if (d0 && (!dt || dt<d0)) return false;
+    if (d1 && (!dt || dt>d1)) return false;
+    if (ch && x.chantierId!==ch) return false;
+    if (dm && !recepNorm(x.demandeur).includes(dm)) return false;
+    if (!q) return true;
+    const dates = [x.date, String(x.created_at||'').slice(0,10)].filter(Boolean).map(d=>String(d).slice(0,10)).flatMap(d=>[d, fmtDate(d)]);
+    return [x.numero, x.chantierNom, x.demandeur, x.creePar, ...dates].some(v=>recepNorm(v).includes(q)) || (x.lignes||[]).some(l=>recepNorm(l.designation).includes(q));
+  }).slice().sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')) || String(b.created_at||'').localeCompare(String(a.created_at||'')));
+}
+function renderSorties() {
+  const elL = document.getElementById('sortie-list'); if (!elL) return;
+  // listes de choix du filtre chantier et du filtre demandeur (uniquement ce qui existe dans les bons)
+  const selC = document.getElementById('sortie-fil-chantier'); const cv = selC.value;
+  const chs = new Map(); state.sorties.forEach(x=>{ if (x.chantierId) chs.set(x.chantierId, x.chantierNom||x.chantierId); });
+  const sigC = [...chs.entries()].map(e=>e.join('=')).sort().join('|');
+  if (selC.dataset.sig !== sigC) { selC.innerHTML = '<option value="">Tous chantiers</option>' + [...chs.entries()].sort((a,b)=>a[1].localeCompare(b[1],'fr',{sensitivity:'base'})).map(([id,n])=>`<option value="${esc(id)}">${esc(n)}</option>`).join(''); selC.value = chs.has(cv)?cv:''; selC.dataset.sig = sigC; }
+  const dl = document.getElementById('dl-sortie-dem');
+  const dems = [...new Set(state.sorties.map(x=>x.demandeur).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'fr',{sensitivity:'base'}));
+  if (dl.dataset.sig !== dems.join('|')) { dl.innerHTML = dems.map(n=>`<option value="${esc(n)}">`).join(''); dl.dataset.sig = dems.join('|'); }
+  const recs = sortiesFiltrees();
+  const nbLignes = recs.reduce((s,x)=>s+(x.lignes||[]).length,0), nbCh = new Set(recs.map(x=>x.chantierId)).size, nbDem = new Set(recs.map(x=>recepNorm(x.demandeur)).filter(Boolean)).size;
+  document.getElementById('sortie-metrics').innerHTML = `
+    <div class="metric"><div class="metric-k">Bons de sortie</div><div class="metric-v">${recs.length}</div></div>
+    <div class="metric"><div class="metric-k">Articles sortis</div><div class="metric-v">${nbLignes}</div></div>
+    <div class="metric"><div class="metric-k">Chantiers</div><div class="metric-v">${nbCh}</div></div>
+    <div class="metric"><div class="metric-k">Demandeurs</div><div class="metric-v">${nbDem}</div></div>`;
+  if (!recs.length) {
+    elL.innerHTML = '<div style="padding:2rem;text-align:center;color:var(--text3)">'+(state.sorties.length?'Aucun bon de sortie ne correspond ('+state.sorties.length+' bon(s) au total) — <a href="#" onclick="sortieReinitialiser();return false">réinitialiser la recherche</a>.':(!state._chargeOk?'<b style="color:var(--red)">Lecture du serveur impossible'+(state._chargeErreur?' ('+esc(state._chargeErreur)+')':'')+'</b> — cliquez sur « ↻ Recharger ».':'Aucun bon de sortie enregistré. Cliquez sur « + Nouveau bon de sortie » pour en créer un.'))+'</div>';
+    return;
+  }
+  elL.innerHTML = `<div class="table-wrap" style="margin-bottom:24px"><table class="stock-table">
+    <thead><tr><th style="width:26px"></th><th>N° bon de sortie</th><th>Date</th><th>Chantier</th><th>Demandeur</th><th>Éditeur</th><th>Articles</th><th class="no-print"></th></tr></thead>
+    <tbody>${recs.map(x=>{
+      const lg = x.lignes||[];
+      const resume = lg.slice(0,2).map(l=>esc(l.designation)+' ('+fmtQte(l.quantite)+' '+esc(l.unite||'')+')').join(', ') + (lg.length>2 ? ' <span style="color:var(--text3)">+ '+(lg.length-2)+' autre(s)</span>' : '');
+      let h = `<tr style="cursor:pointer" onclick="toggleSortie('${x.id}')">
+        <td><span class="chevron${x.open?' open':''}">▶</span></td>
+        <td class="num-cde">${esc(sortieNumero(x))}</td>
+        <td><span class="dp dp-blue">${fmtDate(x.date)}</span></td>
+        <td style="font-weight:600">${esc(x.chantierNom||'—')}</td>
+        <td>${esc(x.demandeur||'—')}</td>
+        <td style="color:var(--text3);font-size:11px;white-space:nowrap">${esc(x.creePar||'')}${x.creePar&&x.created_at?' · ':''}${x.created_at?esc(fmtHeureFR(x.created_at)):''}</td>
+        <td style="color:var(--text2);font-size:12px">${resume||'—'}</td>
+        <td class="no-print" style="text-align:right" onclick="event.stopPropagation()"><button class="btn btn-sm" onclick="openPrintBS('${x.id}')">🖨 Bon de sortie</button></td>
+      </tr>`;
+      if (x.open) h += `<tr><td></td><td colspan="7" style="background:var(--bg2,#faf9f6);padding:8px 12px">
+        <table class="lignes-table" style="width:100%">
+          <thead><tr><th>Désignation</th><th style="text-align:right">Quantité sortie</th><th>Emplacement</th></tr></thead>
+          <tbody>${lg.map(l=>`<tr><td style="font-weight:500">${esc(l.designation)}${l.type==='temporaire'?' <span class="badge badge-gray">temporaire</span>':''}</td><td class="r">${fmtQte(l.quantite)} ${esc(l.unite||'')}</td><td>${esc(libelleEmplacement(l.emplacementId))}</td></tr>`).join('')}</tbody>
+        </table></td></tr>`;
+      return h;
+    }).join('')}</tbody>
+  </table></div>`;
+}
+function toggleSortie(id) { const x = state.sorties.find(v=>v.id===id); if (x) { x.open = !x.open; renderSorties(); } }
+function exporterSorties() {
+  const recs = sortiesFiltrees();
+  if (!recs.length) { toast('Aucun bon de sortie à exporter'); return; }
+  const cel = v => { const t = String(v==null?'':(typeof v==='number'?String(v).replace('.',','):v)); return /[;"\n]/.test(t) ? '"'+t.replace(/"/g,'""')+'"' : t; };
+  const L = [['N° bon de sortie','Date','Chantier','Demandeur','Éditeur','Créé le','Désignation','Quantité','Unité','Emplacement'].join(';')];
+  recs.forEach(x=>{ (x.lignes&&x.lignes.length?x.lignes:[{}]).forEach(l=>{
+    L.push([sortieNumero(x), fmtDate(x.date), x.chantierNom||'', x.demandeur||'', x.creePar||'', x.created_at?fmtHeureFR(x.created_at):'', l.designation||'', Number(l.quantite)||0, l.unite||'', l.emplacementId!==undefined?libelleEmplacement(l.emplacementId):''].map(cel).join(';')); }); });
+  const blob = new Blob(['﻿'+L.join('\n')], {type:'text/csv;charset=utf-8'});
+  const url = URL.createObjectURL(blob), a = document.createElement('a');
+  a.href = url; a.download = 'bons_de_sortie_'+isoLocal(new Date())+'.csv'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url), 1000);
+  toast('Export : '+recs.length+' bon(s) de sortie');
+}
+function openPrintBS(id) {
+  const x = state.sorties.find(v=>v.id===id); if (!x) return;
+  document.getElementById('mpbs-title').textContent = 'Bon de sortie — '+sortieNumero(x);
+  document.getElementById('mpbs-body').innerHTML = buildPrintBS(x);
+  document.getElementById('modal-print-bs').classList.add('show');
+}
+function buildPrintBS(x) {
+  const logo = logoEntreprise(), cree = fmtHeureFR(x.created_at);
+  return `<div class="bl-print-wrap" style="font-family:Arial,sans-serif">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #1A4F8A;padding-bottom:12px;margin-bottom:14px">
+      <div>
+        ${logo?`<img src="${logo}" alt="Rousseau" style="height:56px;display:block;margin-bottom:6px"/>`:'<div style="font-size:16px;font-weight:800;color:#1A4F8A;margin-bottom:6px">ROUSSEAU</div>'}
+        <div style="font-size:10px;color:#555">ROUSSEAU CONSTRUCTION BOIS SAS<br>9 Chemin du Tour du Bois<br>49770 Longuenée-en-Anjou<br>Tél : 02 41 31 12 20</div>
+      </div>
+      <div style="text-align:right">
+        <div style="font-size:22px;font-weight:800;color:#1A4F8A;letter-spacing:.04em">BON DE SORTIE</div>
+        <div style="font-size:14px;font-weight:700;font-family:monospace">${esc(sortieNumero(x))}</div>
+        <div style="font-size:11px;color:#555">Date de sortie : ${fmtDate(x.date)}</div>
+      </div>
+    </div>
+    <div class="bl-print-grid">
+      <div class="bl-print-box"><strong>Chantier</strong>${esc(x.chantierNom||'—')}</div>
+      <div class="bl-print-box"><strong>Demandeur</strong>${esc(x.demandeur||'—')}<br><span style="color:#555">Édité par : <b>${esc(x.creePar||'—')}</b></span></div>
+    </div>
+    <table class="bl-lignes" style="margin-top:10px">
+      <thead><tr><th>Désignation</th><th>Quantité sortie</th><th>Emplacement de prélèvement</th></tr></thead>
+      <tbody>${(x.lignes||[]).map(l=>`<tr><td>${esc(l.designation)}${l.type==='temporaire'?' (temporaire)':''}</td><td>${fmtQte(l.quantite)} ${esc(l.unite||'')}</td><td>${esc(libelleEmplacement(l.emplacementId))}</td></tr>`).join('')}</tbody>
+    </table>
+    <div class="bl-sigs">
+      <div class="bl-sig-box">Demandeur</div>
+      <div class="bl-sig-box">Éditeur du bon</div>
+    </div>
+    <div style="font-size:10px;color:#555;margin-top:10px;border-top:1px solid #ccc;padding-top:6px">Bon de sortie créé${x.creePar?' par <b>'+esc(x.creePar)+'</b>':''}${cree?' le <b>'+cree+'</b>':''}. Marchandise sortie du stock aux emplacements indiqués.</div>
+  </div>`;
 }
 // ═══ DÉMARRAGE ════════════════════════════════════════════════════════════
 init();
