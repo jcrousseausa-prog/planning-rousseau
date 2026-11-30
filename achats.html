@@ -1263,6 +1263,12 @@ async function _saveDataUneFois() {
     });
     const r = await res.json();
     _dernierRetour = r;
+    if (Array.isArray(r.receptions_recuperees) && r.receptions_recuperees.length) {
+      // Des bons existent sur le serveur mais cette page ne les connaissait pas (page ouverte trop longtemps / copie périmée) : on les ajoute ici
+      const connus = new Set(state.receptions.map(x=>x.id));
+      const nouveaux = r.receptions_recuperees.filter(x=>x && !connus.has(x.id));
+      if (nouveaux.length) { state.receptions.push(...nouveaux); try { renderReceptions(); renderMetrics(); } catch(e) {} toast('ℹ ' + nouveaux.length + ' bon(s) de réception déjà enregistrés par ailleurs ont été ajoutés à cette page'); }
+    }
     if (r.ok) { _saveEchec = false; _saveErreur = ''; setSyncPill('ok','Enregistré '+new Date().toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})); }
     else throw new Error(r.error || 'réponse refusée par le serveur');
   } catch(e) {
