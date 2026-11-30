@@ -340,6 +340,7 @@ body.ro .toolbar .btn-primary,body.ro .btn-red,body.ro button[onclick^="openEdit
     </span>
   </div>
 </header>
+<div id="bandeau-etat" style="display:none;align-items:center;justify-content:space-between;gap:12px;background:var(--red-bg);color:var(--red);border-bottom:1px solid var(--red-border);padding:9px 20px;font-size:13px;font-weight:600"></div>
 <div class="app-tabs">
   <button class="app-tab active" id="tab-cdes" onclick="showTab('cdes')">📋 Commandes fournisseur</button>
   <button class="app-tab" id="tab-fourns" onclick="showTab('fourns')">🏢 Fournisseurs</button>
@@ -1160,41 +1161,79 @@ async function loadChantiers() {
   } catch(e) { console.warn('loadChantiers:', e); }
 }
 async function loadData() {
-  try {
-    const res = await fetch(APPS_SCRIPT_URL, {method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({action:'getAchats'})});
-    const r = await res.json();
-    if (r.ok) {
-      state.commandes    = r.commandes    || [];
-      state.fournisseursInternes = r.fournisseurs || [];
-      composerFournisseurs();
-      state.stock_mp     = r.stock_mp     || [];
-      state.emplacements = r.emplacements || [];
-      state.receptions   = r.receptions   || [];
-      state.transferts    = r.transferts   || [];
-      state.emplacements_defaut = r.emplacements_defaut || [];
-      state.articles      = r.articles     || [];
-      state.rebuts         = r.rebuts       || [];
-      state.previsions_conso = r.previsions_conso || [];
-      state.corrections_stock = r.corrections_stock || [];
-      state._chargeOk = true;   // les données ont bien été lues : l'enregistrement est autorisé
-    }
-  } catch(e) { console.warn('loadData:', e); }
+  let err = '';
+  for (let essai=1; essai<=3; essai++) {
+    try {
+      const res = await fetch(APPS_SCRIPT_URL, {method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({action:'getAchats'})});
+      const r = await res.json();
+      if (r.ok) {
+        state.commandes    = r.commandes    || [];
+        state.fournisseursInternes = r.fournisseurs || [];
+        composerFournisseurs();
+        state.stock_mp     = r.stock_mp     || [];
+        state.emplacements = r.emplacements || [];
+        state.receptions   = r.receptions   || [];
+        state.transferts    = r.transferts   || [];
+        state.emplacements_defaut = r.emplacements_defaut || [];
+        state.articles      = r.articles     || [];
+        state.rebuts         = r.rebuts       || [];
+        state.previsions_conso = r.previsions_conso || [];
+        state.corrections_stock = r.corrections_stock || [];
+        state._chargeOk = true;   // les données ont bien été lues : l'enregistrement est autorisé
+        state._chargeErreur = '';
+        majBandeauEtat();
+        return true;
+      }
+      err = r.error || 'réponse refusée par le serveur';
+      if (r.auth || r.forbidden) break;      // inutile de réessayer : session expirée ou droit refusé
+    } catch(e) { err = 'serveur inaccessible'; console.warn('loadData:', e); }
+    if (essai<3) await new Promise(ok=>setTimeout(ok, 2500*essai));
+  }
+  state._chargeErreur = err;
+  majBandeauEtat();
+  return false;
+}
+// Bandeau d'état toujours visible (le voyant d'enregistrement est caché en mode intégré) : lecture impossible / enregistrement échoué
+function majBandeauEtat() {
+  const el = document.getElementById('bandeau-etat'); if (!el) return;
+  let msg = '', btn = '';
+  if (!state._chargeOk) {
+    msg = '⚠ Lecture des données sur le serveur impossible' + (state._chargeErreur ? ' (' + state._chargeErreur + ')' : '') + '. Les écrans sont vides et RIEN ne peut être enregistré tant que la lecture échoue.';
+    btn = '<button class="btn" onclick="reessayerChargement()">↻ Réessayer</button>';
+  } else if (_saveEchec) {
+    msg = '⚠ Le dernier enregistrement a échoué' + (_saveErreur ? ' (' + _saveErreur + ')' : '') + '. Nouvelle tentative automatique — ne fermez pas la page.';
+    btn = '<button class="btn" onclick="saveData()">Réessayer maintenant</button>';
+  }
+  el.style.display = msg ? 'flex' : 'none';
+  el.innerHTML = msg ? '<span>' + esc(msg) + '</span>' + btn : '';
+}
+async function reessayerChargement() {
+  setSyncPill('saving','Chargement…');
+  const ok = await loadData();
+  if (ok) { try { populateFournSelects(); populateChantierSelects(); renderCdes(); renderFourns(); renderReceptions(); renderRecapCommandes(); renderPrevisionnel(); renderStock(); renderArticles(); renderMetrics(); renderReappro(); } catch(e) { console.warn(e); } setSyncPill('ok','Synchronisé'); toast('✅ Données relues sur le serveur'); }
+  else setSyncPill('error','Non chargé');
 }
 // Un seul enregistrement à la fois : si l'utilisateur enchaîne les saisies, un seul envoi (le plus récent) part ensuite — plus léger, et jamais dans le désordre.
 // _saveEchec reste vrai tant que le dernier envoi a échoué (fermer la page perdrait alors des saisies) : réessai automatique + confirmation avant fermeture.
-let _saveEnCours = false, _saveEnFile = false, _saveEchec = false, _saveRetryTimer = null;
+let _saveEnCours = false, _saveEnFile = false, _saveEchec = false, _saveRetryTimer = null, _saveErreur = '', _dernierRetour = null, _saveAttentes = [];
 function _etatSauvegardeMaj() {
   const non = _saveEnCours || _saveEnFile || _saveEchec;
   if (EMBED) { try { window.parent.postMessage({type:'achats-sauvegarde', enCours: non}, location.origin); } catch(e) {} }
+  majBandeauEtat();
 }
 window.addEventListener('beforeunload', function(e) {
   if (!document.body.classList.contains('ro') && (_saveEnCours || _saveEnFile || _saveEchec)) {
     e.preventDefault(); e.returnValue = 'Un enregistrement est en cours ou a échoué — attendez avant de fermer.'; return e.returnValue;
   }
 });
-async function saveData() {
+// saveData() renvoie une promesse : true = le serveur a confirmé, false = échec (la page réessaie seule). Les appels existants peuvent l'ignorer.
+function saveData() {
+  return new Promise(function(fin){ _saveAttentes.push(fin); _saveLancer(); });
+}
+function _saveTerminer(ok) { const a = _saveAttentes; _saveAttentes = []; a.forEach(function(f){ try { f(ok); } catch(e) {} }); }
+async function _saveLancer() {
   // Garde-fou : si la lecture a échoué, enregistrer une liste vide effacerait les données du serveur
-  if (!state._chargeOk) { setSyncPill('error','Non chargé'); toast('⚠ Données non chargées : enregistrement bloqué. Rechargez la page.'); return; }
+  if (!state._chargeOk) { _saveErreur = 'données non chargées'; setSyncPill('error','Non chargé'); majBandeauEtat(); _saveTerminer(false); return; }
   if (_saveEnCours) { _saveEnFile = true; _etatSauvegardeMaj(); return; }
   _saveEnCours = true; _etatSauvegardeMaj();
   if (_saveRetryTimer) { clearTimeout(_saveRetryTimer); _saveRetryTimer = null; }
@@ -1203,15 +1242,18 @@ async function saveData() {
     await _saveDataUneFois();
   } finally {
     _saveEnCours = false;
-    if (_saveEnFile) { _saveEnFile = false; _etatSauvegardeMaj(); return saveData(); }
-    if (_saveEchec) _saveRetryTimer = setTimeout(function(){ _saveRetryTimer = null; saveData(); }, 15000);
-    _etatSauvegardeMaj();
   }
+  if (_saveEnFile) { _saveEnFile = false; _etatSauvegardeMaj(); return _saveLancer(); }
+  if (_saveEchec) _saveRetryTimer = setTimeout(function(){ _saveRetryTimer = null; saveData(); }, 15000);
+  _etatSauvegardeMaj();
+  _saveTerminer(!_saveEchec);
   try { renderReappro(); } catch(e) { console.warn('renderReappro:', e); }
 }
 async function _saveDataUneFois() {
+  const ctl = (typeof AbortController!=='undefined') ? new AbortController() : null;
+  const minuteur = ctl ? setTimeout(function(){ ctl.abort(); }, 150000) : null;
   try {
-    const res = await fetch(APPS_SCRIPT_URL, {method:'POST',headers:{'Content-Type':'text/plain'},
+    const res = await fetch(APPS_SCRIPT_URL, {method:'POST',headers:{'Content-Type':'text/plain'}, signal: ctl ? ctl.signal : undefined,
       body:JSON.stringify({action:'saveAchats',data:{
         commandes:state.commandes,fournisseurs:state.fournisseursInternes,stock_mp:state.stock_mp,
         emplacements:state.emplacements,receptions:state.receptions,transferts:state.transferts,
@@ -1220,9 +1262,14 @@ async function _saveDataUneFois() {
       }})
     });
     const r = await res.json();
-    if (r.ok) { _saveEchec = false; setSyncPill('ok','Enregistré '+new Date().toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})); }
-    else throw new Error(r.error);
-  } catch(e) { _saveEchec = true; setSyncPill('error','Non enregistré — nouvelle tentative…'); console.warn(e); }
+    _dernierRetour = r;
+    if (r.ok) { _saveEchec = false; _saveErreur = ''; setSyncPill('ok','Enregistré '+new Date().toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})); }
+    else throw new Error(r.error || 'réponse refusée par le serveur');
+  } catch(e) {
+    _saveEchec = true;
+    _saveErreur = (e && e.name==='AbortError') ? 'le serveur ne répond pas (délai dépassé)' : String((e && e.message) || e || 'erreur inconnue').slice(0,220);
+    setSyncPill('error','Non enregistré — nouvelle tentative…'); console.warn(e);
+  } finally { if (minuteur) clearTimeout(minuteur); }
 }
 // ═══ HELPERS ══════════════════════════════════════════════════════════════
 function uid() { return Date.now().toString(36)+Math.random().toString(36).slice(2,5); }
@@ -2455,7 +2502,20 @@ function getLignesReception() {
   });
   return lignes;
 }
-function saveReception() {
+let _recEnvoi = false;
+// Le bon n'est annoncé « enregistré » et imprimé qu'une fois le serveur d'accord ET le bon relu dans l'onglet ACH_J_Receptions (retour serveur)
+function receptionConfirmeeServeur(id) {
+  const r = _dernierRetour;
+  if (r && Array.isArray(r.receptions_ids)) return r.receptions_ids.indexOf(id) >= 0;
+  return !_saveEchec;      // ancien serveur (sans contrôle de relecture)
+}
+async function saveReception() {
+  if (_recEnvoi) return;
+  if (!state._chargeOk) {
+    toast('Lecture des données…');
+    await loadData();
+    if (!state._chargeOk) { alert('⚠ Impossible d\'enregistrer : les données n\'ont pas pu être lues sur le serveur' + (state._chargeErreur ? ' (' + state._chargeErreur + ')' : '') + '.\n\nRien n\'a été créé. Rechargez la page (Ctrl+F5) ou reconnectez-vous, puis recommencez.'); return; }
+  }
   const cde = _recCde;
   if (!cde) { alert('Saisissez un n° de commande valide (BC-…), trouvé dans le tableau ACHATS.'); return; }
   const blNumero = document.getElementById('mr-bl-numero').value.trim();
@@ -2556,11 +2616,20 @@ function saveReception() {
   const totalQte = (cde.lignes||[]).reduce((s,l)=>s+(l.qte||0),0);
   const recueQte = (cde.lignes||[]).reduce((s,l)=>s+(l.recue||0),0);
   cde.statut = recueQte>=totalQte ? 'Reçue' : 'Réception partielle';
-  closeModal('modal-reception');
-  saveData();
   renderCdes(); renderReceptions(); renderRecapCommandes(); renderPrevisionnel(); renderStock(); renderArticles(); renderMetrics();
-  toast('✅ Réception enregistrée — stock mis à jour');
-  openPrintBL(reception.id);
+  _recEnvoi = true;
+  const btnV = document.querySelector('#modal-reception button[onclick="saveReception()"]');
+  if (btnV) { btnV.disabled = true; btnV.dataset.txt = btnV.textContent; btnV.textContent = '⏳ Enregistrement sur le serveur…'; }
+  let okSrv = false;
+  try { await saveData(); okSrv = receptionConfirmeeServeur(reception.id); }
+  finally { _recEnvoi = false; if (btnV) { btnV.disabled = false; btnV.textContent = btnV.dataset.txt || '✓ Valider la réception'; } }
+  closeModal('modal-reception');
+  if (okSrv) {
+    toast('✅ Réception enregistrée sur le serveur — stock mis à jour');
+    openPrintBL(reception.id);
+  } else {
+    alert('⚠ ATTENTION : le bon de réception ' + (reception.brNumero || reception.blNumero) + ' n\'est PAS encore enregistré sur le serveur.\n\nMotif : ' + (_saveErreur || 'non confirmé') + '\n\nLe bon est conservé dans cette page et la page réessaie toute seule toutes les 15 secondes. NE FERMEZ PAS la page tant que le bandeau rouge est affiché. Le bon pourra ensuite être imprimé depuis « 📄 Bons de réception ».');
+  }
 }
 function renderMetricsReceptions() {
   const nb = state.receptions.length;
@@ -2601,7 +2670,8 @@ function recepAllerAuxBons(){
 async function recepRecharger(){
   if (_saveEnCours || _saveEnFile || _saveEchec) { alert('Un enregistrement est en cours ou a échoué : attendez qu\'il soit terminé avant de recharger (sinon des saisies seraient perdues).'); return; }
   setSyncPill('saving','Chargement…');
-  await loadData(); renderReceptions(); renderMetrics();
+  const ok = await loadData(); renderReceptions(); renderMetrics();
+  if (!ok) { setSyncPill('error','Non chargé'); alert('⚠ Lecture impossible sur le serveur : ' + (state._chargeErreur || 'erreur inconnue') + '.'); return; }
   setSyncPill('ok','Synchronisé');
   toast('↻ '+state.receptions.length+' bon(s) de réception lus sur le serveur');
 }
@@ -2636,7 +2706,7 @@ function renderReceptions() {
   const recs = receptionsFiltrees();
   const el = document.getElementById('recep-list');
   if (!recs.length) {
-    el.innerHTML = '<div style="padding:2rem;text-align:center;color:var(--text3)">'+(state.receptions.length?'Aucun bon de réception ne correspond ('+state.receptions.length+' bon(s) au total) — <a href="#" onclick="recepReinitialiser();return false">réinitialiser la recherche</a>.':'Aucun bon de réception enregistré sur le serveur. Si vous venez d\'en créer un, cliquez sur « ↻ Recharger » pour vérifier qu\'il a bien été enregistré.')+'</div>';
+    el.innerHTML = '<div style="padding:2rem;text-align:center;color:var(--text3)">'+(state.receptions.length?'Aucun bon de réception ne correspond ('+state.receptions.length+' bon(s) au total) — <a href="#" onclick="recepReinitialiser();return false">réinitialiser la recherche</a>.':(!state._chargeOk?'<b style="color:var(--red)">Lecture du serveur impossible'+(state._chargeErreur?' ('+esc(state._chargeErreur)+')':'')+'</b> — la liste est vide à cause de cela, pas parce qu\'il n\'y a aucun bon. Cliquez sur « ↻ Recharger ».':'Aucun bon de réception enregistré sur le serveur. Si vous venez d\'en créer un, cliquez sur « ↻ Recharger » pour vérifier qu\'il a bien été enregistré.'))+'</div>';
     return;
   }
   const total = recs.reduce((s,r)=>s+recepMontant(r),0);
