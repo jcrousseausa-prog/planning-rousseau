@@ -1248,6 +1248,8 @@ async function loadData() {
         state.previsions_conso = r.previsions_conso || [];
         state.corrections_stock = r.corrections_stock || [];
         state._chargeOk = true;   // les données ont bien été lues : l'enregistrement est autorisé
+        _serveurDiff = !!r.serveur;   // serveur récent : on ne lui envoie que les listes modifiées
+        _sigInit();
         state._chargeErreur = '';
         majBandeauEtat();
         return true;
@@ -1317,20 +1319,29 @@ async function _saveLancer() {
   _saveTerminer(!_saveEchec);
   try { renderReappro(); } catch(e) { console.warn('renderReappro:', e); }
 }
+// Listes enregistrées (clé envoyée au serveur → liste de la page). La page ne renvoie que celles qui ont changé depuis le dernier enregistrement confirmé :
+// un bon de réception n'oblige plus le serveur à retraiter tout le stock, les commandes, les articles… (serveur récent seulement : voir r.serveur au chargement)
+const _CLES_ACH = {commandes:'commandes', fournisseurs:'fournisseursInternes', stock_mp:'stock_mp', emplacements:'emplacements', receptions:'receptions', sorties:'sorties',
+  transferts:'transferts', emplacements_defaut:'emplacements_defaut', articles:'articles', rebuts:'rebuts', previsions_conso:'previsions_conso', corrections_stock:'corrections_stock'};
+let _sigEnvoyee = {}, _serveurDiff = false, _dureeSave = 0;
+function _sigInit() { _sigEnvoyee = {}; Object.keys(_CLES_ACH).forEach(function(k){ try { _sigEnvoyee[k] = JSON.stringify(state[_CLES_ACH[k]] || []); } catch(e) {} }); }
 async function _saveDataUneFois() {
   const ctl = (typeof AbortController!=='undefined') ? new AbortController() : null;
   const minuteur = ctl ? setTimeout(function(){ ctl.abort(); }, 150000) : null;
+  const t0 = Date.now();
   try {
+    const data = {}, sigs = {};
+    Object.keys(_CLES_ACH).forEach(function(k){
+      const liste = state[_CLES_ACH[k]] || []; const s = JSON.stringify(liste); sigs[k] = s;
+      if (!_serveurDiff || s !== _sigEnvoyee[k]) data[k] = liste;
+    });
+    if (!Object.keys(data).length) { _saveEchec = false; _saveErreur = ''; _dernierRetour = null; setSyncPill('ok','Enregistré '+new Date().toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})); return; }   // rien n'a changé
     const res = await fetch(APPS_SCRIPT_URL, {method:'POST',headers:{'Content-Type':'text/plain'}, signal: ctl ? ctl.signal : undefined,
-      body:JSON.stringify({action:'saveAchats',data:{
-        commandes:state.commandes,fournisseurs:state.fournisseursInternes,stock_mp:state.stock_mp,
-        emplacements:state.emplacements,receptions:state.receptions,sorties:state.sorties,transferts:state.transferts,
-        emplacements_defaut:state.emplacements_defaut,
-        articles:state.articles,rebuts:state.rebuts,previsions_conso:state.previsions_conso,corrections_stock:state.corrections_stock
-      }})
+      body:JSON.stringify({action:'saveAchats',data:data})
     });
     const r = await res.json();
-    _dernierRetour = r;
+    _dernierRetour = r; _dureeSave = Math.round((Date.now()-t0)/100)/10;
+    try { console.info('saveAchats : ' + _dureeSave + ' s (serveur : ' + (r.timings ? r.timings.total + ' s' : 'n/c') + ') — listes envoyées : ' + Object.keys(data).join(', '), r.timings || ''); } catch(e) {}
     if (Array.isArray(r.sorties_recuperees) && r.sorties_recuperees.length) {
       const connus = new Set(state.sorties.map(x=>x.id));
       const nouveaux = r.sorties_recuperees.filter(x=>x && !connus.has(x.id));
@@ -1342,13 +1353,30 @@ async function _saveDataUneFois() {
       const nouveaux = r.receptions_recuperees.filter(x=>x && !connus.has(x.id));
       if (nouveaux.length) { state.receptions.push(...nouveaux); try { renderReceptions(); renderMetrics(); } catch(e) {} toast('ℹ ' + nouveaux.length + ' bon(s) de réception déjà enregistrés par ailleurs ont été ajoutés à cette page'); }
     }
-    if (r.ok) { _saveEchec = false; _saveErreur = ''; setSyncPill('ok','Enregistré '+new Date().toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})); }
+    if (r.ok) {
+      Object.keys(data).forEach(function(k){ _sigEnvoyee[k] = sigs[k]; });
+      _saveEchec = false; _saveErreur = ''; setSyncPill('ok','Enregistré '+new Date().toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}));
+    }
     else throw new Error(r.error || 'réponse refusée par le serveur');
   } catch(e) {
-    _saveEchec = true;
+    _saveEchec = true; _dureeSave = Math.round((Date.now()-t0)/100)/10;
     _saveErreur = (e && e.name==='AbortError') ? 'le serveur ne répond pas (délai dépassé)' : String((e && e.message) || e || 'erreur inconnue').slice(0,220);
     setSyncPill('error','Non enregistré — nouvelle tentative…'); console.warn(e);
   } finally { if (minuteur) clearTimeout(minuteur); }
+}
+// Suivi à l'écran d'un enregistrement long : compteur de secondes sur le bouton, « Annuler » devient « Fermer » (l'enregistrement continue en arrière-plan)
+function _suiviEnvoi(btn, btnFermer) {
+  const t0 = Date.now(), base = btn ? (btn.dataset.txt || btn.textContent) : '';
+  if (btn) btn.dataset.txt = base;
+  let ancienFermer = '';
+  if (btnFermer) { ancienFermer = btnFermer.textContent; btnFermer.textContent = 'Fermer (l\'enregistrement continue)'; }
+  const tick = function() { const s = Math.round((Date.now()-t0)/1000); if (btn) btn.textContent = '⏳ Enregistrement sur le serveur… ' + s + ' s'; };
+  tick(); const iv = setInterval(tick, 1000);
+  return function() { clearInterval(iv); if (btnFermer) btnFermer.textContent = ancienFermer; };
+}
+function _txtDuree() {
+  const s = (_dernierRetour && _dernierRetour.timings && typeof _dernierRetour.timings.total === 'number') ? _dernierRetour.timings.total : null;
+  return _dureeSave ? ' en ' + String(_dureeSave).replace('.', ',') + ' s' : '';
 }
 // ═══ HELPERS ══════════════════════════════════════════════════════════════
 function uid() { return Date.now().toString(36)+Math.random().toString(36).slice(2,5); }
@@ -1356,7 +1384,7 @@ function esc(s) { return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;'
 function fmtDate(s) { if(!s)return'—';try{const[y,m,d]=s.split('-');return`${d}/${m}/${y}`}catch{return s} }
 function fmtEuro(n) { return Number(n||0).toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})+' €'; }
 function fmtQte(n) { return Number(n||0).toLocaleString('fr-FR',{maximumFractionDigits:3}); }
-function toast(msg) { const el=document.getElementById('toast');el.textContent=msg;el.classList.add('show');setTimeout(()=>el.classList.remove('show'),2500); }
+function toast(msg) { const el=document.getElementById('toast');el.textContent=msg;el.classList.add('show');setTimeout(()=>el.classList.remove('show'),3800); }
 function setSyncPill(mode,text) {
   const p=document.getElementById('sync-pill');p.style.display='inline-flex';
   p.className='sync-pill'+(mode==='ok'?'':' '+mode);
@@ -2699,16 +2727,19 @@ async function saveReception() {
   renderCdes(); renderReceptions(); renderRecapCommandes(); renderPrevisionnel(); renderStock(); renderArticles(); renderMetrics();
   _recEnvoi = true;
   const btnV = document.querySelector('#modal-reception button[onclick="saveReception()"]');
-  if (btnV) { btnV.disabled = true; btnV.dataset.txt = btnV.textContent; btnV.textContent = '⏳ Enregistrement sur le serveur…'; }
+  const btnF = document.querySelector('#modal-reception .modal-footer button:not(.btn-primary)');
+  if (btnV) { btnV.disabled = true; btnV.dataset.txt = btnV.textContent; }
+  const finSuivi = _suiviEnvoi(btnV, btnF);
   let okSrv = false;
   try { await saveData(); okSrv = receptionConfirmeeServeur(reception.id); }
-  finally { _recEnvoi = false; if (btnV) { btnV.disabled = false; btnV.textContent = btnV.dataset.txt || '✓ Valider la réception'; } }
+  finally { finSuivi(); _recEnvoi = false; if (btnV) { btnV.disabled = false; btnV.textContent = btnV.dataset.txt || '✓ Valider la réception'; } }
+  const encoreOuvert = document.getElementById('modal-reception').classList.contains('show');   // faux si l'utilisateur a fermé la fenêtre pendant l'envoi
   closeModal('modal-reception');
   if (okSrv) {
-    toast('✅ Réception enregistrée sur le serveur — stock mis à jour');
-    openPrintBL(reception.id);
+    toast('✅ Réception ' + (reception.brNumero || reception.blNumero) + ' enregistrée sur le serveur' + _txtDuree() + ' — stock mis à jour');
+    if (encoreOuvert) openPrintBL(reception.id);
   } else {
-    alert('⚠ ATTENTION : le bon de réception ' + (reception.brNumero || reception.blNumero) + ' n\'est PAS encore enregistré sur le serveur.\n\nMotif : ' + (_saveErreur || 'non confirmé') + '\n\nLe bon est conservé dans cette page et la page réessaie toute seule toutes les 15 secondes. NE FERMEZ PAS la page tant que le bandeau rouge est affiché. Le bon pourra ensuite être imprimé depuis « 📄 Bons de réception ».');
+    alert('⚠ ATTENTION : le bon de réception ' + (reception.brNumero || reception.blNumero) + ' n\'est PAS encore enregistré sur le serveur (après ' + _dureeSave + ' s).\n\nMotif : ' + (_saveErreur || 'non confirmé') + '\n\nLe bon est conservé dans cette page et la page réessaie toute seule toutes les 15 secondes. NE FERMEZ PAS la page tant que le bandeau rouge est affiché. Le bon pourra ensuite être imprimé depuis « 📄 Bons de réception ».');
   }
 }
 function renderMetricsReceptions() {
@@ -4494,13 +4525,16 @@ async function saveSortie() {
   renderSorties(); try { renderStock(); renderArticles(); renderReappro(); } catch(e) { console.warn(e); }
   _sxEnvoi = true;
   const btn = document.getElementById('sx-valider');
-  if (btn) { btn.disabled = true; btn.dataset.txt = btn.textContent; btn.textContent = '⏳ Enregistrement sur le serveur…'; }
+  const btnF = document.querySelector('#modal-sortie .modal-footer button:not(.btn-primary)');
+  if (btn) { btn.disabled = true; btn.dataset.txt = btn.textContent; }
+  const finSuivi = _suiviEnvoi(btn, btnF);
   let okSrv = false;
   try { await saveData(); okSrv = sortieConfirmeeServeur(sortie.id); }
-  finally { _sxEnvoi = false; if (btn) { btn.disabled = false; btn.textContent = btn.dataset.txt || '✓ Valider le bon de sortie'; } }
+  finally { finSuivi(); _sxEnvoi = false; if (btn) { btn.disabled = false; btn.textContent = btn.dataset.txt || '✓ Valider le bon de sortie'; } }
+  const encoreOuvert = document.getElementById('modal-sortie').classList.contains('show');
   closeModal('modal-sortie');
-  if (okSrv) { toast('✅ Bon de sortie '+sortie.numero+' enregistré — stock mis à jour'); openPrintBS(sortie.id); }
-  else alert('⚠ ATTENTION : le bon de sortie '+sortie.numero+' n\'est PAS encore enregistré sur le serveur.\n\nMotif : ' + (_saveErreur || 'non confirmé') + '\n\nLe bon est conservé dans cette page et la page réessaie toute seule toutes les 15 secondes. NE FERMEZ PAS la page tant que le bandeau rouge est affiché.');
+  if (okSrv) { toast('✅ Bon de sortie '+sortie.numero+' enregistré'+_txtDuree()+' — stock mis à jour'); if (encoreOuvert) openPrintBS(sortie.id); }
+  else alert('⚠ ATTENTION : le bon de sortie '+sortie.numero+' n\'est PAS encore enregistré sur le serveur (après '+_dureeSave+' s).\n\nMotif : ' + (_saveErreur || 'non confirmé') + '\n\nLe bon est conservé dans cette page et la page réessaie toute seule toutes les 15 secondes. NE FERMEZ PAS la page tant que le bandeau rouge est affiché.');
 }
 // ── Historique : recherche / chantier / demandeur / dates ──
 function onSortiePeriodeChange() {
