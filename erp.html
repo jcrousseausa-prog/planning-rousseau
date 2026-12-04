@@ -1944,7 +1944,7 @@ let _derniereSaisie = 0;
 let _dernierCheck = 0;
 let _checkEnCours = false;
 
-const ERP_BUILD = '04/12/2026-b';
+const ERP_BUILD = '04/12/2026-d';
 window.__ERP_BUILD=ERP_BUILD; window.__ERP_TAB=Math.random().toString(36).slice(2,8);   // identifie cet onglet dans la liste des sessions connectées
 let _evtLog=[];
 function _evt(m){ try{ _evtLog.push(new Date().toLocaleTimeString('fr-FR')+' '+m); if(_evtLog.length>40) _evtLog=_evtLog.slice(-40); }catch(e){} }
@@ -7034,14 +7034,24 @@ function _planningEmpsParAtelier(sem){
     return {at, label: labels[at]||'Usinage', emps};
   }).filter(g=>g.emps.length);
 }
+// Jours où l'employé a plusieurs lignes de présence « saisies » (les lignes importées du pointage, id « pt_… », sont légitimes et ignorées)
+function _doublonsPresence(empId, sem){
+  const par = {};
+  (state.heures||[]).filter(h=>h.emp_id===empId && h.semaine===sem && h.type_saisie==='presence' && !String(h.id||'').startsWith('pt_')).forEach(l=>{ (par[l.jour] = par[l.jour]||[]).push(l); });
+  return JOURS_SEMAINE.filter(j=>par[j] && par[j].length>1).map(j=>{
+    const a = par[j], garde = a.find(x=>x.absent) || a.find(x=>x.horaire) || a[0];
+    return {jour:j, garde, autres:a.filter(x=>x!==garde)};
+  });
+}
+function _ligneTxt(l){ return (l.absent||l.horaire||'sans horaire')+' · '+fmtH(+l.h_mat||0)+' · '+(l.atelier||'?')+' · réf. …'+String(l.id||'').slice(-5)+(l.comment?' · '+l.comment:''); }
+function _doublonsTexte(empId, sem){
+  return 'Lignes de présence en double (le total peut être faussé). Cliquez pour ne garder qu\'une ligne par jour.\n'+_doublonsPresence(empId,sem).map(d=>d.jour+' : garde ['+_ligneTxt(d.garde)+'] — supprime ['+d.autres.map(_ligneTxt).join('] + [')+']').join('\n');
+}
 function fusionnerDoublonsPresence(empId, sem){
   const emp = (state.employes||[]).find(e=>e.id===empId);
-  const par = {};
-  (state.heures||[]).filter(h=>h.emp_id===empId && h.semaine===sem && h.type_saisie==='presence').forEach(l=>{ (par[l.jour] = par[l.jour]||[]).push(l); });
-  const suppr = [];
-  Object.values(par).forEach(a=>{ if(a.length>1){ const garde = a.find(x=>x.absent) || a.find(x=>x.horaire) || a[0]; a.forEach(x=>{ if(x!==garde) suppr.push(x); }); } });
+  const d = _doublonsPresence(empId, sem), suppr = d.flatMap(x=>x.autres);
   if(!suppr.length){ toast('Aucun doublon'); return; }
-  if(!confirm((emp?emp.nom+' '+emp.prenom+' : ':'')+suppr.length+' ligne(s) de présence en double sur la semaine '+_affLib(sem)+' vont être supprimées (une seule ligne conservée par jour ; les heures chantier ne sont pas touchées).\n\nContinuer ?')) return;
+  if(!confirm((emp?emp.nom+' '+emp.prenom+' : ':'')+suppr.length+' ligne(s) de présence en double, semaine '+_affLib(sem)+' :\n\n'+d.map(x=>x.jour+' : on garde ['+_ligneTxt(x.garde)+']\n      on supprime ['+x.autres.map(_ligneTxt).join('] + [')+']').join('\n')+'\n\n(les heures chantier ne sont pas touchées)\n\nContinuer ?')) return;
   const ids = new Set(suppr.map(x=>x.id));
   state.heures = state.heures.filter(h=>!ids.has(h.id));
   scheduleSave(); renderPlanningRessources();
@@ -7450,7 +7460,7 @@ function renderPlanningRessources(){
       const badge = badgeStatutCls(emp.statut);
 
       html += `<tr style="${bg}">
-        <td style="padding:6px 12px;font-weight:600;font-size:12px;border:1px solid var(--border)">${esc(emp.nom)} ${esc(emp.prenom)}${_affTagSem(emp,semSel)}${JOURS_SEMAINE.some(j=>lignes.filter(x=>x.jour===j&&x.type_saisie==='presence').length>1)?` <span title="Un même jour est compté deux fois (lignes de présence en double) : le total est faussé. Cliquez pour ne garder qu'une ligne par jour." onclick="fusionnerDoublonsPresence('${emp.id}','${semSel}')" style="cursor:pointer;color:var(--red);background:var(--red-bg);border:1px solid var(--red-border);font-size:9px;font-weight:700;padding:1px 5px;border-radius:8px;margin-left:4px">⚠ doublon</span>`:''}</td>
+        <td style="padding:6px 12px;font-weight:600;font-size:12px;border:1px solid var(--border)">${esc(emp.nom)} ${esc(emp.prenom)}${_affTagSem(emp,semSel)}</td>
         <td style="padding:6px 8px;text-align:center;border:1px solid var(--border)"><span class="${badge}" style="font-size:9px">${libStatutCourt(emp.statut)}</span></td>
         ${JOURS_SEMAINE.map(j=>{
           const l = lignes.find(x=>x.jour===j&&x.type_saisie==='presence') || lignes.find(x=>x.jour===j&&x.horaire) || lignes.find(x=>x.jour===j&&x.absent&&!x.chantier1) || null;
@@ -7504,7 +7514,7 @@ function editCellPlanning(empId, semaine, jour){
     h.emp_id===empId && h.semaine===semaine && h.jour===jour && h.horaire
   );
 
-  document.getElementById('modal-presence-atelier').value = existing?.atelier || (state.employes||[]).find(e=>e.id===empId)?.atelier || 'B2';
+  document.getElementById('modal-presence-atelier').value = existing?.atelier || atelierDe((state.employes||[]).find(e=>e.id===empId), semaine) || 'B2';
   document.getElementById('modal-presence-absent').value = existing?.absent||'';
   document.getElementById('modal-presence-comment').value = existing?.comment||'';
 
@@ -7749,7 +7759,7 @@ function saveCellPlanning(){
       emp_id: empId,
       semaine: semaine,
       jour: jour,
-      atelier: document.getElementById('modal-presence-atelier')?.value || emp?.atelier||'B2',
+      atelier: document.getElementById('modal-presence-atelier')?.value || atelierDe(emp,semaine) || 'B2',
       horaire: horaire,
       absent: absent,
       h_mat: hTotal,
