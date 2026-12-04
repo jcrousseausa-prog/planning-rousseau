@@ -265,6 +265,8 @@ table.bl-lignes td.r{text-align:right}
 .emp-badge-cdi { background:var(--green-bg);color:var(--green);border:1px solid var(--green-border);padding:1px 7px;border-radius:10px;font-size:10px;font-weight:700; }
 .emp-badge-interim { background:var(--orange-bg);color:var(--orange);border:1px solid var(--orange-border);padding:1px 7px;border-radius:10px;font-size:10px;font-weight:700; }
 .emp-badge-cdd { background:var(--blue-bg);color:var(--blue);border:1px solid var(--blue-border);padding:1px 7px;border-radius:10px;font-size:10px;font-weight:700; }
+.emp-badge-apprenti { background:#F3ECFB;color:#6B3FA0;border:1px solid #D9C6EF;padding:1px 7px;border-radius:10px;font-size:10px;font-weight:700; }
+.emp-tag-aff { display:inline-block;background:#FFF6E0;color:#8A5A00;border:1px solid #F0D58A;padding:1px 6px;border-radius:8px;font-size:9px;font-weight:700;margin-left:4px;white-space:nowrap; }
 .planning-print { background:var(--surface);border:1px solid var(--border);border-radius:12px;overflow:hidden; }
 .planning-print th { background:#1A4F8A;color:#fff;font-size:11px;padding:8px 10px;text-align:center;border:1px solid rgba(255,255,255,.2); }
 .planning-print td { padding:7px 10px;border:1px solid var(--border);font-size:12px;vertical-align:middle; }
@@ -611,6 +613,7 @@ td[data-c="ass"],td[data-c="equ"],td[data-c="tai"]{padding-left:2px!important;pa
           <option value="CDI">CDI</option>
           <option value="interim">Intérim</option>
           <option value="cdd">CDD</option>
+          <option value="apprenti">Apprenti</option>
         </select>
       </div>
       <div class="field"><label>Atelier habituel</label>
@@ -623,6 +626,8 @@ td[data-c="ass"],td[data-c="equ"],td[data-c="tai"]{padding-left:2px!important;pa
   <option value="Us">Usinage</option>
   <option value="Transport">Transport</option>
 </select>
+        <button type="button" id="me-aff-btn" class="btn btn-sm" style="margin-top:6px;display:none">⇄ Changer d'atelier / prêt…</button>
+        <div id="me-aff-hint" style="font-size:10px;color:var(--text3);margin-top:3px"></div>
       </div>
     </div>
     <div class="field" style="margin-bottom:10px">
@@ -674,6 +679,31 @@ td[data-c="ass"],td[data-c="equ"],td[data-c="tai"]{padding-left:2px!important;pa
     <div class="modal-footer">
       <button class="btn" onclick="closeModal('modal-heures')">Annuler</button>
       <button class="btn btn-primary" onclick="saveHeuresSemaine()">Enregistrer</button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL AFFECTATIONS D'ATELIER (mutation / prêt) -->
+<div class="modal-bg" id="modal-affect" onclick="if(event.target===this)closeModal('modal-affect')">
+  <div class="modal" style="width:600px;max-width:96vw">
+    <h2 id="af-title">Changer d'atelier</h2>
+    <div id="af-contenu"></div>
+    <div class="modal-footer">
+      <button class="btn" onclick="closeModal('modal-affect')">Fermer</button>
+      <button class="btn btn-primary" onclick="affAppliquer()">✓ Appliquer</button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL SAISIE RAPIDE DE LA SEMAINE -->
+<div class="modal-bg" id="modal-sr" onclick="if(event.target===this)closeModal('modal-sr')">
+  <div class="modal" style="width:1180px;max-width:98vw">
+    <h2 id="sr-title">Saisie rapide</h2>
+    <div id="sr-content"></div>
+    <div class="modal-footer">
+      <span id="sr-resume" style="margin-right:auto;font-size:12px;color:var(--text2)"></span>
+      <button class="btn" onclick="closeModal('modal-sr')">Annuler</button>
+      <button class="btn btn-primary" onclick="srEnregistrer()">✓ Enregistrer toute la semaine</button>
     </div>
   </div>
 </div>
@@ -1914,7 +1944,7 @@ let _derniereSaisie = 0;
 let _dernierCheck = 0;
 let _checkEnCours = false;
 
-const ERP_BUILD = '30/11/2026-t';
+const ERP_BUILD = '04/12/2026-a';
 window.__ERP_BUILD=ERP_BUILD; window.__ERP_TAB=Math.random().toString(36).slice(2,8);   // identifie cet onglet dans la liste des sessions connectées
 let _evtLog=[];
 function _evt(m){ try{ _evtLog.push(new Date().toLocaleTimeString('fr-FR')+' '+m); if(_evtLog.length>40) _evtLog=_evtLog.slice(-40); }catch(e){} }
@@ -2349,6 +2379,16 @@ async function _saveToSheetsImpl() {
       delete payload.interim;
       delete payload.employes;
       console.warn('saveToSheets: heures/interim/employes non envoyés (sheets pas encore chargé)');
+    }
+    // VERROU HEURES : on indique au serveur les lignes d'heures que CETTE page a elle-même retirées depuis son dernier chargement / enregistrement.
+    // Le serveur ne supprime rien d'autre : une page périmée ne peut plus effacer des heures saisies ailleurs.
+    if (payload.heures) {
+      let supp = [];
+      try {
+        const bs = _baseSnap && _baseSnap.heures;
+        if (bs && bs.canon) { const ici = new Set(payload.heures.map(h=>String(h && h.id))); bs.canon.forEach((v,k)=>{ if(!ici.has(k)) supp.push(k); }); }
+      } catch(e) { supp = []; }
+      payload.heures_suppr = supp;
     }
     // Photo de ce qui part RÉELLEMENT vers le serveur (prise au même instant que l'envoi) : si l'utilisateur modifie
     // autre chose pendant que l'enregistrement est en vol, cette modification ne doit PAS entrer dans la base,
@@ -5449,7 +5489,7 @@ function genererFicheRH(empId) {
 
 <div class="info-box">
   <div class="info-item"><div class="lbl">Statut</div><div class="val"><span class="badge ${isInterim?'badge-interim':'badge-cdi'}">${isInterim?'Intérimaire':'CDI'}</span></div></div>
-  <div class="info-item"><div class="lbl">Atelier</div><div class="val">${emp.atelier||'—'}</div></div>
+  <div class="info-item"><div class="lbl">Atelier</div><div class="val">${atelierDe(emp,_dateLocaleISO(new Date()))||'—'}</div></div>
   <div class="info-item"><div class="lbl">Poste</div><div class="val">${emp.poste||'—'}</div></div>
   ${isInterim?`
   <div class="info-item"><div class="lbl">Agence</div><div class="val">${emp.agence||'—'}</div></div>
@@ -5513,11 +5553,18 @@ ${semaines.length?`
   setTimeout(()=>win.print(), 500);
 }
 
+// ── STATUTS : libellés, badges ; l'apprenti se comporte comme un CDI (badge « Apprenti » en plus) ──
+function libStatut(s){ return s==='CDI'?'CDI':s==='interim'?'Intérim':s==='apprenti'?'Apprenti':'CDD'; }
+function libStatutCourt(s){ return s==='CDI'?'CDI':s==='interim'?'Int.':s==='apprenti'?'App.':'CDD'; }
+function badgeStatutCls(s){ return s==='CDI'?'emp-badge-cdi':s==='interim'?'emp-badge-interim':s==='apprenti'?'emp-badge-apprenti':'emp-badge-cdd'; }
+function estCDIlike(s){ return s==='CDI' || s==='apprenti'; }
+
 function renderEmployes(){
   const el = document.getElementById('hscreen-employes');
   const employes = state.employes||[];
   const nbCDI = employes.filter(e=>e.statut==='CDI').length;
   const nbInterim = employes.filter(e=>e.statut==='interim').length;
+  const nbApp = employes.filter(e=>e.statut==='apprenti').length;
   const today = new Date().toISOString().slice(0,10);
   const in7j = new Date(); in7j.setDate(in7j.getDate()+7);
   const in14j = new Date(); in14j.setDate(in14j.getDate()+14);
@@ -5533,7 +5580,7 @@ function renderEmployes(){
   const contratsOk = contratsActifs.filter(e=>e.fin_mission>in14jStr);
 
   let html = `<div style="display:flex;align-items:center;gap:12px;margin-bottom:12px;flex-wrap:wrap">
-    <span style="font-size:13px;color:var(--text2)">${employes.length} employés — <b>${nbCDI}</b> CDI · <b>${nbInterim}</b> Intérim</span>
+    <span style="font-size:13px;color:var(--text2)">${employes.length} employés — <b>${nbCDI}</b> CDI · <b>${nbInterim}</b> Intérim${nbApp?` · <b>${nbApp}</b> Apprenti${nbApp>1?'s':''}`:''}</span>
     <button class="btn btn-primary" style="margin-left:auto" onclick="openAddEmploye()">+ Employé</button>
   </div>`;
 
@@ -5583,7 +5630,7 @@ function renderEmployes(){
               ${e.contrats?.length?`<span style="font-size:9px;background:var(--purple-bg);color:var(--purple);padding:1px 5px;border-radius:4px;margin-left:4px">${e.contrats.length} contrat${e.contrats.length>1?'s':''} passé${e.contrats.length>1?'s':''}</span>`:''}
             </td>
             <td style="padding:8px 12px;font-size:12px;color:var(--text2)">${esc(e.agence||'—')}</td>
-            <td style="padding:8px 12px"><span style="font-size:11px;background:var(--blue-bg);color:var(--blue);padding:1px 6px;border-radius:4px">${esc(e.atelier||'—')}</span></td>
+            <td style="padding:8px 12px"><span style="font-size:11px;background:var(--blue-bg);color:var(--blue);padding:1px 6px;border-radius:4px">${esc(atelierDe(e,today)||'—')}</span></td>
             <td style="padding:8px 12px;text-align:center;font-family:'DM Mono',monospace;font-size:11px;color:var(--text2)">${e.debut_mission?fmtDate(e.debut_mission):'—'}</td>
             <td style="padding:8px 12px;text-align:center;font-family:'DM Mono',monospace;font-size:12px;font-weight:600">${fmtDate(e.fin_mission)}</td>
             <td style="padding:8px 12px;text-align:center;font-size:11px;color:var(--text2)">${(()=>{
@@ -5623,13 +5670,13 @@ function renderEmployes(){
   } else {
     // Grouper par atelier
     ATELIERS_H.forEach(at=>{
-      const emps = empsFiltres.filter(e=>e.atelier===at);
+      const emps = empsFiltres.filter(e=>atelierDe(e,today)===at);
       if(!emps.length) return;
       html += `<div style="margin-bottom:20px">
         <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--text2);margin-bottom:8px">${at}</div>
         <div class="emp-grid">`;
       emps.forEach(e=>{
-        const badge = e.statut==='CDI'?'emp-badge-cdi':e.statut==='interim'?'emp-badge-interim':'emp-badge-cdd';
+        const badge = badgeStatutCls(e.statut);
         const finMission = e.fin_mission&&e.statut==='interim'?`<div style="font-size:10px;color:${e.fin_mission<today?'var(--red)':'var(--text3)'}">Fin mission: ${fmtDate(e.fin_mission)}</div>`:'';
         const agence = e.agence?`<div style="font-size:11px;color:var(--text3)">${esc(e.agence)}</div>`:'';
         const isInactif = e.inactif === true;
@@ -5638,7 +5685,7 @@ function renderEmployes(){
           <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px">
             <div class="emp-card-name">${esc(e.nom)} ${esc(e.prenom)}</div>
             <div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap">
-              <span class="${badge}">${e.statut==='CDI'?'CDI':e.statut==='interim'?'Intérim':'CDD'}</span>
+              <span class="${badge}">${libStatut(e.statut)}</span>${affTags(e,today)}
               ${e.cariste?'<span style="background:#FFF0EE;color:#CC2200;border:1px solid #FFAAAA;font-size:9px;padding:1px 5px;border-radius:8px;font-weight:700"><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAzMiAzMiIgd2lkdGg9IjE4IiBoZWlnaHQ9IjE4Ij4KICA8IS0tIENvcnBzIHByaW5jaXBhbCAtLT4KICA8cmVjdCB4PSIxMCIgeT0iMTQiIHdpZHRoPSIxNiIgaGVpZ2h0PSIxMCIgcng9IjEuNSIgZmlsbD0iI0NDMjIwMCIvPgogIDwhLS0gQ2FiaW5lIC0tPgogIDxyZWN0IHg9IjE4IiB5PSI5IiB3aWR0aD0iOCIgaGVpZ2h0PSI4IiByeD0iMSIgZmlsbD0iI0REMzMxMSIvPgogIDwhLS0gVml0cmUgY2FiaW5lIC0tPgogIDxyZWN0IHg9IjE5LjUiIHk9IjEwLjUiIHdpZHRoPSI1IiBoZWlnaHQ9IjUiIHJ4PSIwLjUiIGZpbGw9IiM4OENDRUUiIG9wYWNpdHk9IjAuOCIvPgogIDwhLS0gTcOidCB2ZXJ0aWNhbCAtLT4KICA8cmVjdCB4PSI4IiB5PSI0IiB3aWR0aD0iMi41IiBoZWlnaHQ9IjE4IiByeD0iMSIgZmlsbD0iI0FBMTEwMCIvPgogIDwhLS0gRm91cmNoZXMgLS0+CiAgPHJlY3QgeD0iMiIgeT0iMjAiIHdpZHRoPSI4IiBoZWlnaHQ9IjEuOCIgcng9IjAuOCIgZmlsbD0iIzg4MTEwMCIvPgogIDxyZWN0IHg9IjIiIHk9IjIzIiB3aWR0aD0iOCIgaGVpZ2h0PSIxLjgiIHJ4PSIwLjgiIGZpbGw9IiM4ODExMDAiLz4KICA8IS0tIFJvdWUgYXZhbnQgLS0+CiAgPGNpcmNsZSBjeD0iMTQiIGN5PSIyNS41IiByPSIzIiBmaWxsPSIjMjIyIi8+CiAgPGNpcmNsZSBjeD0iMTQiIGN5PSIyNS41IiByPSIxLjIiIGZpbGw9IiM1NTUiLz4KICA8IS0tIFJvdWUgYXJyacOocmUgLS0+CiAgPGNpcmNsZSBjeD0iMjMiIGN5PSIyNS41IiByPSIzIiBmaWxsPSIjMjIyIi8+CiAgPGNpcmNsZSBjeD0iMjMiIGN5PSIyNS41IiByPSIxLjIiIGZpbGw9IiM1NTUiLz4KICA8IS0tIENvbnRyZXBvaWRzIGFycmnDqHJlIC0tPgogIDxyZWN0IHg9IjI0IiB5PSIxNyIgd2lkdGg9IjQiIGhlaWdodD0iNyIgcng9IjEiIGZpbGw9IiM5OTExMDAiLz4KICA8IS0tIEd5cm9waGFyZSAtLT4KICA8Y2lyY2xlIGN4PSIyMiIgY3k9IjguNSIgcj0iMS41IiBmaWxsPSIjRkY2NjAwIi8+CiAgPGNpcmNsZSBjeD0iMjIiIGN5PSI4LjUiIHI9IjAuNyIgZmlsbD0iI0ZGQUEwMCIvPgo8L3N2Zz4=" style="width:12px;height:12px;vertical-align:middle;margin-right:2px"> Cariste</span>':''}
               ${isInactif?'<span style="background:#DDD;color:#888;font-size:9px;padding:1px 5px;border-radius:8px;font-weight:700">INACTIF</span>':''}
             </div>
@@ -5648,6 +5695,7 @@ function renderEmployes(){
           ${e.fin_mission?'<div style="font-size:10px;font-weight:600;color:'+(finExpired?'#C0392B':'#6B6860')+'">📅 Fin : '+fmtDate(e.fin_mission)+(finExpired?' ⚠':'')+'</div>':''}
           <div style="display:flex;gap:5px;margin-top:8px;align-items:center;flex-wrap:wrap">
             <button class="btn btn-sm" onclick="openEditEmploye('${e.id}')">✎</button>
+            <button class="btn btn-sm" onclick="openAffectations('${e.id}')" title="Changer d'atelier : mutation à partir d'une date ou prêt temporaire" style="background:var(--blue-bg);color:var(--blue);border-color:var(--blue-border)">⇄ Atelier</button>
             <button class="btn btn-sm" onclick="toggleActifEmploye('${e.id}')" style="${isInactif?'background:var(--green-bg);color:var(--green);border-color:var(--green-border)':'background:var(--orange-bg);color:var(--orange);border-color:var(--orange-border)'}">${isInactif?'Activer':'Désactiver'}</button>
             ${e.statut==='interim'?`<button class="btn btn-sm" onclick="openPDFInterim('${e.id}')" style="background:var(--blue-bg);color:var(--blue);border-color:var(--blue-border)" title="Imprimer relevé intérimaire">🖨 PDF</button>`:''}
             <button class="btn btn-sm btn-danger" onclick="deleteEmploye('${e.id}')" style="margin-left:auto">✕</button>
@@ -5674,6 +5722,9 @@ function openAddEmploye(){
   document.getElementById('me-prenom').value = '';
   document.getElementById('me-statut').value = 'CDI';
   document.getElementById('me-atelier').value = 'B2';
+  document.getElementById('me-atelier').disabled = false;
+  document.getElementById('me-aff-btn').style.display = 'none';
+  document.getElementById('me-aff-hint').textContent = '';
   document.getElementById('me-matricule').value = '';
   document.getElementById('me-agence').value = '';
   document.getElementById('me-debut-mission').value = new Date().toISOString().slice(0,10);
@@ -5760,7 +5811,13 @@ function openEditEmploye(id){
   document.getElementById('me-nom').value = e.nom;
   document.getElementById('me-prenom').value = e.prenom;
   document.getElementById('me-statut').value = e.statut;
-  document.getElementById('me-atelier').value = e.atelier;
+  {
+    const hasAff = (e.affectations||[]).length>0, selA = document.getElementById('me-atelier'), btnA = document.getElementById('me-aff-btn');
+    selA.value = hasAff ? atelierBase(e,_dateLocaleISO(new Date())) : e.atelier;
+    selA.disabled = hasAff;                              // l'atelier est piloté par l'historique des affectations
+    btnA.style.display = ''; btnA.onclick = ()=>{ closeModal('modal-employe'); openAffectations(e.id); };
+    document.getElementById('me-aff-hint').textContent = hasAff ? 'Atelier géré par l\'historique des affectations (bouton ci-dessus).' : 'Pour changer d\'atelier à une date donnée ou prêter la personne : utilisez le bouton ci-dessus.';
+  }
   document.getElementById('me-matricule').value = e.matricule||'';
   document.getElementById('me-agence').value = e.agence||'';
   document.getElementById('me-debut-mission').value = e.debut_mission||'';
@@ -5859,6 +5916,7 @@ function saveEmploye(){
   }
   if(_ctx.type==='edit-employe'){
     const idx = state.employes.findIndex(e=>e.id===_ctx.id);
+    if(document.getElementById('me-atelier').disabled) delete data.atelier;   // atelier piloté par les affectations
     if(idx>=0) Object.assign(state.employes[idx], data);
   } else {
     state.employes.push({id:uid(), ...data});
@@ -5903,15 +5961,17 @@ function renderSaisieHebdo(){
     </select>
     <button class="btn btn-sm" onclick="saisieNavSem(1)">▶</button>
     <button class="btn btn-sm" style="background:var(--orange-bg);color:var(--orange);border-color:var(--orange-border)" onclick="state._semHeure=getWeekISO(new Date());renderSaisieHebdo()">Auj.</button>
+    <button class="btn btn-sm btn-primary" onclick="openSaisieRapide()" title="Saisir les heures de toute la semaine sur une seule grille">⚡ Saisie rapide</button>
     <div style="width:1px;height:24px;background:var(--border);margin:0 4px"></div>
     <select style="padding:5px 8px;border:1px solid var(--border);border-radius:7px;font-family:inherit;font-size:12px" onchange="state._saisieFilAtelier=this.value;renderSaisieHebdo()">
       <option value="">Tous ateliers</option>
       ${ATELIERS_H.map(a=>`<option value="${a}"${a===filAtelier?' selected':''}>${a}</option>`).join('')}
     </select>
     <select style="padding:5px 8px;border:1px solid var(--border);border-radius:7px;font-family:inherit;font-size:12px" onchange="state._saisieFilStatut=this.value;renderSaisieHebdo()">
-      <option value="">CDI + Intérim</option>
+      <option value="">Tous statuts</option>
       <option value="CDI"${filStatut==='CDI'?' selected':''}>CDI uniquement</option>
       <option value="interim"${filStatut==='interim'?' selected':''}>Intérim uniquement</option>
+      <option value="apprenti"${filStatut==='apprenti'?' selected':''}>Apprentis uniquement</option>
     </select>
     <select style="padding:5px 8px;border:1px solid var(--border);border-radius:7px;font-family:inherit;font-size:12px" onchange="state._saisieTri=this.value;renderSaisieHebdo()">
       <option value="atelier"${filTri==='atelier'?' selected':''}>Tri par atelier</option>
@@ -5975,7 +6035,7 @@ function renderSaisieHebdo(){
 
   // Appliquer filtres atelier/statut
   let employes_affichables = empActifs.filter(e=>!empAbsentsIds.has(e.id));
-  if(filAtelier) employes_affichables = employes_affichables.filter(e=>e.atelier===filAtelier);
+  if(filAtelier) employes_affichables = employes_affichables.filter(e=>atelierDe(e,semSel)===filAtelier);
   if(filStatut)  employes_affichables = employes_affichables.filter(e=>e.statut===filStatut);
 
   // Tri
@@ -6010,7 +6070,7 @@ function renderSaisieHebdo(){
     // Total hebdo = seulement les lignes CHANTIER (pas les présences/horaires)
     const lignesChantierSem = lignes.filter(l=>l.chantier1 && l.type_saisie!=='presence' && l.type_saisie!=='affectation_log');
     const totalH = Math.round(lignesChantierSem.reduce((s,l)=>s+(+l.h_mat||0)+(+l.h_am||0),0)*10)/10;
-    const badge = emp.statut==='CDI'?'emp-badge-cdi':emp.statut==='interim'?'emp-badge-interim':'emp-badge-cdd';
+    const badge = badgeStatutCls(emp.statut);
 
     // Résumé par jour — heures chantier + absences (toutes sources)
     const parJour = {};
@@ -6033,7 +6093,7 @@ function renderSaisieHebdo(){
       }
     });
     // Ventilation heures par atelier pour Log
-    const atelierEmp = lignes[0]?.atelier || emp.atelier || '';
+    const atelierEmp = lignes[0]?.atelier || atelierDe(emp,semSel) || '';
     if(atelierEmp === 'Log') {
       const lignesLog = lignes.filter(l=>l.type_saisie!=='presence' && l.type_saisie!=='affectation_log');
       lignesLog.forEach(l=>{
@@ -6044,10 +6104,10 @@ function renderSaisieHebdo(){
     }
 
     html += `<tr style="border-bottom:1px solid var(--border)">
-      <td style="font-weight:600;font-size:13px;white-space:nowrap">${esc(emp.nom)} ${esc(emp.prenom)}${(emp.statut!=='interim'&&emp.matricule)?` <span style="font-size:10px;font-weight:500;color:var(--text3)" title="Matricule">· ${esc(emp.matricule)}</span>`:''}<br><span class="${badge}" style="font-size:9px">${emp.statut==='interim'?'Intérim':'CDI'}</span></td>
+      <td style="font-weight:600;font-size:13px;white-space:nowrap">${esc(emp.nom)} ${esc(emp.prenom)}${_affTagSem(emp,semSel)}${(emp.statut!=='interim'&&emp.matricule)?` <span style="font-size:10px;font-weight:500;color:var(--text3)" title="Matricule">· ${esc(emp.matricule)}</span>`:''}<br><span class="${badge}" style="font-size:9px">${emp.statut==='interim'?'Intérim':'CDI'}</span></td>
       <td>
         <select style="font-size:11px;padding:3px 6px;border:1px solid var(--border);border-radius:5px;font-family:inherit" onchange="updateAtelierSemaine('${emp.id}','${semSel}',this.value)">
-          ${ATELIERS_H.map(a=>`<option value="${a}"${(lignes[0]?.atelier||emp.atelier)===a?' selected':''}>${a}</option>`).join('')}
+          ${ATELIERS_H.map(a=>`<option value="${a}"${(lignes[0]?.atelier||atelierDe(emp,semSel))===a?' selected':''}>${a}</option>`).join('')}
         </select>
       </td>
       ${JOURS_SEMAINE.map(j=>{
@@ -6066,7 +6126,7 @@ function renderSaisieHebdo(){
       <td style="display:flex;gap:4px;padding:4px">
         <button class="btn btn-sm btn-primary" onclick="openSaisieJours('${emp.id}','${semSel}')">✎</button>
         ${emp.statut==='interim'?`<button class="btn btn-sm" onclick="exportPDFInterim('${emp.id}','${semSel}')" style="background:var(--blue-bg);color:var(--blue);border-color:var(--blue-border)" title="Relevé PDF">🖨</button>`:''}
-     ${emp.statut==='CDI'?`<button class="btn btn-sm" onclick="exportPDFCDI('${emp.id}','${semSel}')" style="background:var(--green-bg);color:var(--green);border-color:var(--green-border)" title="Fiche CDI">📋</button>`:''}
+     ${estCDIlike(emp.statut)?`<button class="btn btn-sm" onclick="exportPDFCDI('${emp.id}','${semSel}')" style="background:var(--green-bg);color:var(--green);border-color:var(--green-border)" title="Fiche CDI">📋</button>`:''}
       </td>
     </tr>`;
   });
@@ -6079,10 +6139,10 @@ function renderSaisieHebdo(){
     empAbsents.forEach(emp=>{
       const lignesAbs = heuresSem.filter(h=>h.emp_id===emp.id&&h.type_saisie==='presence');
       const absLabel = lignesAbs[0]?.absent||'Absent';
-      const badge = emp.statut==='CDI'?'emp-badge-cdi':emp.statut==='interim'?'emp-badge-interim':'emp-badge-cdd';
+      const badge = badgeStatutCls(emp.statut);
       html += `<tr style="opacity:.55;border-bottom:1px solid var(--border)">
         <td style="font-size:12px;color:var(--text2);padding:6px 11px">${esc(emp.nom)} ${esc(emp.prenom)}</td>
-        <td><span class="${badge}" style="font-size:9px">${emp.statut==='CDI'?'CDI':'Int.'}</span></td>
+        <td><span class="${badge}" style="font-size:9px">${libStatutCourt(emp.statut)}</span></td>
         ${JOURS_SEMAINE.map(j=>`<td style="text-align:center;font-size:11px;color:var(--orange)">${absLabel}</td>`).join('')}
         <td style="text-align:center;font-size:11px;color:var(--text3)">—</td>
         <td><button class="btn btn-sm" onclick="openSaisieJours('${emp.id}','${semSel}')">✎</button></td>
@@ -6162,7 +6222,7 @@ function openSaisieJours(empId, semaine){
   const existingAbsences = (state.heures||[]).filter(h=>
     h.emp_id===empId && h.semaine===semaine && !h.chantier1 && h.absent
   );
-  const atelier = existingLignes[0]?.atelier || emp.atelier || 'B2';
+  const atelier = existingLignes[0]?.atelier || atelierDe(emp,semaine) || 'B2';
 
   // Structure : une ligne = un chantier + heures par jour
   // Récupérer les lignes existantes regroupées par chantier
@@ -6476,6 +6536,394 @@ function saveHeuresSemaine(){
 }
 
 
+
+// ═══ SAISIE RAPIDE DE LA SEMAINE ═══════════════════════════════════════════════════════════════════════════
+// Une seule grille pour toute la semaine : une ligne par employé, les heures PRÉVUES (horaires du planning ressources, pause de 15 min déduite —
+// comme sur la feuille de pointage papier) sont préremplies ; il ne reste qu'à indiquer le chantier. Une journée partagée entre deux chantiers = « + » sur la ligne.
+// Enregistre les mêmes lignes « chantier » que la saisie fiche par fiche ; les horaires / absences du planning ne sont jamais modifiés.
+let _sr = null, _srSeq = 0;
+function _srNorm(s){ return String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim(); }
+function _srChantier(txt){
+  const n = _srNorm(txt); if(!n) return null;
+  const all = state.chantiers||[];
+  const ex = all.filter(c=>_srNorm(c.nom)===n); if(ex.length) return ex[0];
+  const part = all.filter(c=>_srNorm(c.nom).includes(n)); return part.length===1 ? part[0] : null;
+}
+function _srEmployes(sem){
+  const [yr, sw] = sem.split('-S');
+  const jan4 = new Date(+yr, 0, 4), lundi = new Date(jan4);
+  lundi.setDate(jan4.getDate() - (jan4.getDay()||7) + 1 + (+sw-1)*7);
+  const lundiS = lundi.toISOString().slice(0,10);
+  const ven = new Date(lundiS); ven.setDate(ven.getDate()+4); const vendS = ven.toISOString().slice(0,10);
+  const heuresSem = (state.heures||[]).filter(h=>h.semaine===sem);
+  let liste = (state.employes||[]).filter(e=>{
+    if(e.inactif) return false;
+    if(e.statut==='interim' || e.statut==='intérimaire'){
+      if(e.debut_mission && e.debut_mission > vendS) return false;
+      if(e.fin_mission && e.fin_mission < lundiS) return false;
+      return true;
+    }
+    if(e.fin_mission && e.fin_mission < lundiS) return false;
+    return true;
+  });
+  // absents toute la semaine : rien à ventiler (comme à l'écran)
+  liste = liste.filter(emp=>{
+    const lp = heuresSem.filter(h=>h.emp_id===emp.id && h.type_saisie==='presence');
+    return !(lp.length && lp.every(l=>l.absent && !l.h_mat && !l.h_am));
+  });
+  const fa = state._saisieFilAtelier||'', fs = state._saisieFilStatut||'';
+  if(fa) liste = liste.filter(e=>atelierDe(e,sem)===fa);
+  if(fs) liste = liste.filter(e=>e.statut===fs);
+  const atOf = e=>((heuresSem.find(h=>h.emp_id===e.id)||{}).atelier)||atelierDe(e,sem)||'';
+  liste.sort((a,b)=> (state._saisieTri==='nom' ? 0 : atOf(a).localeCompare(atOf(b))) || String(a.nom).localeCompare(String(b.nom)));
+  return liste;
+}
+function openSaisieRapide(){
+  const sem = state._semHeure || getSemainesDisponibles()[0]?.val || getWeekISO(new Date());
+  const emps = _srEmployes(sem);
+  if(!emps.length){ alert('Aucun employé à afficher pour cette semaine (voir les filtres de l\'écran).'); return; }
+  _sr = { sem, rows:[], emp:{}, seq:0 };
+  emps.forEach(emp=>{
+    const lignes = (state.heures||[]).filter(h=>h.emp_id===emp.id && h.semaine===sem);
+    // heures PRÉVUES nettes par jour (présence − pause) et absences par jour
+    const net = {}, abs = {};
+    JOURS_SEMAINE.forEach(j=>{
+      const dj = lignes.filter(l=>l.jour===j);
+      const a = dj.find(l=>l.absent);
+      if(a){ abs[j] = a.absent; net[j] = 0; return; }
+      const brut = dj.filter(l=>l.type_saisie==='presence').reduce((s,l)=>s+(+l.h_mat||0)+(+l.h_am||0),0);
+      net[j] = brut>0 ? Math.max(0, Math.round((brut-PAUSE_JOUR_H)*100)/100) : 0;
+    });
+    const atDef = (lignes.find(l=>l.atelier)||{}).atelier || atelierDe(emp,sem) || 'B2';
+    // lignes chantier déjà saisies, regroupées par chantier (comme la fiche individuelle)
+    const exist = lignes.filter(h=>h.chantier1 && h.type_saisie!=='presence' && h.type_saisie!=='affectation_log');
+    const parCh = {}, atCh = {};
+    exist.forEach(l=>{
+      (parCh[l.chantier1] = parCh[l.chantier1]||{})[l.jour] = ((parCh[l.chantier1]||{})[l.jour]||0) + (+l.h_mat||0);
+      if(l.atelier) atCh[l.chantier1] = l.atelier;
+      if(l.chantier2){ (parCh[l.chantier2] = parCh[l.chantier2]||{})[l.jour] = ((parCh[l.chantier2]||{})[l.jour]||0) + (+l.h_am||0); }
+    });
+    _sr.emp[emp.id] = { emp, net, abs, deja: Object.keys(parCh).length>0 };
+    if(Object.keys(parCh).length){
+      Object.entries(parCh).forEach(([ch,h])=>_sr.rows.push({ k:_sr.seq++, empId:emp.id, chantier:ch, orig:ch, atelier:atCh[ch]||atDef, h:Object.assign({},h) }));
+    } else {
+      const h = {}; JOURS_SEMAINE.forEach(j=>{ if(net[j]>0) h[j]=net[j]; });
+      _sr.rows.push({ k:_sr.seq++, empId:emp.id, chantier:'', orig:'', atelier:atDef, h });
+    }
+  });
+  document.getElementById('sr-title').textContent = 'Saisie rapide — semaine ' + sem.replace('-S',' / S').split(' / ').reverse().join(' — ').replace(/^(\d+) — (\d+)$/,'S$1 — $2');
+  srRender();
+  document.getElementById('modal-sr').classList.add('show');
+  setTimeout(()=>{ const f = document.querySelector('#sr-table input.sr-ch'); if(f) f.focus(); }, 80);
+}
+function srRender(){
+  const sem = _sr.sem;
+  const nbEmp = Object.keys(_sr.emp).length;
+  const dejaN = Object.values(_sr.emp).filter(x=>x.deja).length;
+  let html = `<datalist id="sr-ch-list">${(state.chantiers||[]).map(c=>`<option value="${esc(c.nom)}">`).join('')}</datalist>
+  <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px;padding:8px 10px;background:var(--bg);border:1px solid var(--border);border-radius:8px">
+    <span style="font-size:12px;font-weight:600">Même chantier pour</span>
+    <select id="sr-all-at" style="padding:5px 8px;border:1px solid var(--border);border-radius:6px;font-family:inherit;font-size:12px">
+      <option value="">tous les ateliers</option>${ATELIERS_H.map(a=>`<option value="${a}">atelier ${a}</option>`).join('')}
+    </select>
+    <input id="sr-all-ch" list="sr-ch-list" placeholder="Chantier…" style="width:260px;padding:5px 8px;border:1px solid var(--border);border-radius:6px;font-family:inherit;font-size:12px"/>
+    <button class="btn btn-sm" onclick="srAppliquerTous()">Appliquer aux lignes sans chantier</button>
+    <span style="font-size:11px;color:var(--text2);margin-left:auto">${nbEmp} employés · heures prévues préremplies (pause ${PAUSE_JOUR_H*60} min déduite)${dejaN?` · ${dejaN} déjà saisi(s)`:''}</span>
+  </div>
+  <div style="overflow:auto;max-height:62vh">
+  <table id="sr-table" style="width:100%;min-width:0;border-collapse:collapse;font-size:12px">
+    <thead><tr style="background:var(--bg);position:sticky;top:0;z-index:2">
+      <th style="padding:6px 8px;text-align:left;border:1px solid var(--border);min-width:190px">Employé</th>
+      <th style="padding:6px 8px;text-align:left;border:1px solid var(--border);min-width:250px">Chantier</th>
+      ${JOURS_SEMAINE.map(j=>`<th style="padding:6px 4px;text-align:center;border:1px solid var(--border);width:62px">${j.slice(0,3)}</th>`).join('')}
+      <th style="padding:6px 8px;text-align:center;border:1px solid var(--border);width:64px;background:#EAF2FB;color:var(--blue)">Total</th>
+      <th style="padding:6px 4px;border:1px solid var(--border);width:92px"></th>
+    </tr></thead><tbody>`;
+  let prevEmp = null;
+  _sr.rows.forEach(r=>{
+    const E = _sr.emp[r.empId], emp = E.emp, premier = prevEmp!==r.empId; prevEmp = r.empId;
+    html += `<tr id="sr-row-${r.k}" data-emp="${esc(r.empId)}" style="${premier?'border-top:2px solid var(--border)':''}">
+      <td style="padding:4px 8px;border:1px solid var(--border);white-space:nowrap">${premier
+        ? `<span style="font-weight:600">${esc(emp.nom)} ${esc(emp.prenom)}</span> <span style="font-size:10px;color:var(--blue)">${esc(r.atelier)}</span><div id="sr-st-${esc(r.empId)}" style="font-size:10px;margin-top:1px"></div>`
+        : `<span style="color:var(--text3);font-size:11px">↳ ${esc(emp.nom)} (2e chantier)</span>`}</td>
+      <td style="padding:3px;border:1px solid var(--border)"><input class="sr-ch" id="sr-ch-${r.k}" list="sr-ch-list" value="${esc(r.chantier)}" placeholder="Chantier…"
+        style="width:100%;padding:5px 7px;border:1px solid var(--border);border-radius:6px;font-family:inherit;font-size:12px"
+        oninput="_srModif(${r.k})" onchange="_srModif(${r.k})" onkeydown="srTouche(event,${r.k})"/></td>
+      ${JOURS_SEMAINE.map(j=>{
+        const ab = E.abs[j];
+        if(ab) return `<td style="padding:3px;border:1px solid var(--border);text-align:center;font-size:10px;color:var(--orange);background:#FAF6F1" title="Absence / fermeture du planning">${esc(ab)}</td>`;
+        const v = r.h[j]; return `<td style="padding:3px;border:1px solid var(--border)"><input type="number" id="sr-h-${r.k}-${j}" value="${v?v:''}" min="0" max="24" step="0.25"
+          style="width:100%;padding:4px 2px;border:1px solid var(--border);border-radius:5px;text-align:center;font-family:'DM Mono',monospace;font-size:12px" oninput="_srModif(${r.k})"/></td>`;
+      }).join('')}
+      <td id="sr-tot-${r.k}" style="padding:3px 6px;border:1px solid var(--border);text-align:center;font-weight:700;font-family:'DM Mono',monospace;color:var(--blue);background:#EAF2FB">—</td>
+      <td style="padding:3px;border:1px solid var(--border);white-space:nowrap">
+        <button class="btn btn-sm" title="Même chantier que la ligne du dessus" onclick="srCopieHaut(${r.k})" style="padding:2px 6px">↑</button>
+        <button class="btn btn-sm" title="Ajouter un 2e chantier pour cet employé" onclick="srAjouterLigne('${esc(r.empId)}')" style="padding:2px 6px">＋</button>
+        ${premier ? '' : `<button class="btn btn-sm" title="Supprimer cette ligne" onclick="srSupprLigne(${r.k})" style="padding:2px 6px;color:var(--red)">✕</button>`}
+      </td></tr>`;
+  });
+  html += `</tbody></table></div>
+  <div style="font-size:11px;color:var(--text2);margin-top:8px">Entrée = chantier de la ligne suivante · « ↑ » recopie le chantier du dessus · « ＋ » partage une journée entre deux chantiers (réduisez alors les heures de la 1re ligne) · les lignes sans chantier ne sont pas enregistrées.</div>`;
+  document.getElementById('sr-content').innerHTML = html;
+  Object.keys(_sr.emp).forEach(id=>_srCalcEmp(id));
+}
+function _srRow(k){ return _sr.rows.find(r=>r.k===k); }
+function _srSync(){
+  _sr.rows.forEach(r=>{
+    const c = document.getElementById('sr-ch-'+r.k); if(c) r.chantier = c.value;
+    JOURS_SEMAINE.forEach(j=>{ const e = document.getElementById('sr-h-'+r.k+'-'+j); if(e){ const v = parseFloat(e.value); if(v>0) r.h[j]=v; else delete r.h[j]; } });
+  });
+}
+function _srModif(k){ const r = _srRow(k); if(r) _srCalcEmp(r.empId); }
+function _srCalcEmp(empId){
+  const E = _sr.emp[empId]; if(!E) return;
+  let saisi = 0, prevu = 0; const ecarts = [];
+  const rows = _sr.rows.filter(r=>r.empId===empId);
+  rows.forEach(r=>{
+    let t = 0;
+    JOURS_SEMAINE.forEach(j=>{ const e = document.getElementById('sr-h-'+r.k+'-'+j); if(e) t += parseFloat(e.value)||0; });
+    const el = document.getElementById('sr-tot-'+r.k); if(el) el.textContent = t>0 ? fmtH(t) : '—';
+  });
+  JOURS_SEMAINE.forEach(j=>{
+    let sj = 0; rows.forEach(r=>{ const e = document.getElementById('sr-h-'+r.k+'-'+j); if(e) sj += parseFloat(e.value)||0; });
+    saisi += sj; prevu += E.net[j]||0;
+    if(Math.abs(sj-(E.net[j]||0))>0.01 && (E.net[j]||sj)) ecarts.push(j.slice(0,3)+' '+fmtH(sj)+' / '+fmtH(E.net[j]||0));
+  });
+  const st = document.getElementById('sr-st-'+empId); if(!st) return;
+  if(!prevu) st.innerHTML = saisi>0 ? `<span style="color:var(--text2)">${fmtH(saisi)} saisies (pas d'horaire prévu)</span>` : `<span style="color:var(--text3)">pas d'horaire prévu</span>`;
+  else if(!ecarts.length) st.innerHTML = `<span style="color:var(--green)">✓ ${fmtH(saisi)} = prévu</span>`;
+  else st.innerHTML = `<span style="color:var(--orange)" title="${esc(ecarts.join(' · '))}">⚠ ${fmtH(saisi)} / prévu ${fmtH(prevu)}</span>`;
+}
+function srTouche(ev,k){
+  if(ev.key!=='Enter') return; ev.preventDefault();
+  const idx = _sr.rows.findIndex(r=>r.k===k); const nxt = _sr.rows[idx+1];
+  if(nxt){ const e = document.getElementById('sr-ch-'+nxt.k); if(e){ e.focus(); e.select(); } }
+}
+function srCopieHaut(k){
+  _srSync(); const idx = _sr.rows.findIndex(r=>r.k===k); if(idx<1) return;
+  _sr.rows[idx].chantier = _sr.rows[idx-1].chantier;
+  document.getElementById('sr-ch-'+k).value = _sr.rows[idx].chantier;
+}
+function srAjouterLigne(empId){
+  _srSync();
+  let last = -1; _sr.rows.forEach((r,i)=>{ if(r.empId===empId) last = i; });
+  const base = _sr.rows[last];
+  _sr.rows.splice(last+1,0,{ k:_sr.seq++, empId, chantier:'', orig:'', atelier:base.atelier, h:{} });
+  srRender();
+  const n = _sr.rows[last+1]; const e = document.getElementById('sr-ch-'+n.k); if(e) e.focus();
+}
+function srSupprLigne(k){ _srSync(); _sr.rows = _sr.rows.filter(r=>r.k!==k); srRender(); }
+function srAppliquerTous(){
+  _srSync();
+  const txt = document.getElementById('sr-all-ch').value.trim(), at = document.getElementById('sr-all-at').value;
+  const c = _srChantier(txt);
+  if(!c){ alert('Choisissez un chantier dans la liste.'); return; }
+  let n = 0;
+  _sr.rows.forEach(r=>{ if(!r.chantier.trim() && (!at || r.atelier===at) && Object.keys(r.h).length){ r.chantier = c.nom; n++; } });
+  srRender(); toast(n + ' ligne(s) renseignée(s) : ' + c.nom);
+}
+function srEnregistrer(){
+  _srSync();
+  const sem = _sr.sem, inconnus = [], parEmp = {}, sans = new Set();
+  _sr.rows.forEach(r=>{
+    if(!Object.keys(r.h).length) return;
+    const emp = _sr.emp[r.empId].emp;
+    if(!r.chantier.trim()){ sans.add(r.empId); return; }
+    const c = _srChantier(r.chantier) || (r.orig && r.chantier===r.orig ? {nom:r.chantier} : null);
+    if(!c){ inconnus.push(emp.nom+' '+emp.prenom+' : « '+r.chantier+' »'); return; }
+    (parEmp[r.empId] = parEmp[r.empId]||[]).push({r, c});
+  });
+  if(inconnus.length){ alert('Chantier non reconnu — choisissez-le dans la liste proposée :\n\n' + inconnus.slice(0,12).join('\n') + (inconnus.length>12?'\n…':'')); return; }
+  if(!state.heures) state.heures = [];
+  let nbEmp = 0, nbLignes = 0;
+  Object.keys(parEmp).forEach(empId=>{
+    const emp = _sr.emp[empId].emp;
+    // on remplace les lignes chantier de cet employé pour la semaine (jamais les horaires / absences du planning)
+    state.heures = state.heures.filter(h=>!(h.emp_id===empId && h.semaine===sem && h.chantier1 && h.type_saisie!=='presence' && h.type_saisie!=='affectation_log'));
+    parEmp[empId].forEach(({r,c})=>{
+      JOURS_SEMAINE.forEach(j=>{
+        const h = r.h[j]; if(!(h>0)) return;
+        state.heures.push({ id: uid()+(_srSeq++).toString(36), emp_id: empId, semaine: sem, jour: j, atelier: r.atelier,
+          chantier1: c.nom, nb_tours: 0, chantier2: '', h_mat: h, h_am: 0, total_hebdo: h, absent: '',
+          statut: emp.statut||'CDI', type_saisie: 'chantier' });
+        nbLignes++;
+      });
+    });
+    nbEmp++;
+  });
+  const manque = [...sans].filter(id=>!parEmp[id]).map(id=>_sr.emp[id].emp.nom);
+  closeModal('modal-sr');
+  scheduleSave(); renderSaisieHebdo();
+  toast('✅ ' + nbEmp + ' employé(s) enregistré(s) (' + nbLignes + ' lignes)' + (manque.length ? ' — sans chantier, non enregistrés : ' + manque.length : ''));
+  if(manque.length) setTimeout(()=>alert('Non enregistrés (aucun chantier indiqué) :\n\n' + manque.join(', ')), 300);
+}
+
+// ═══ AFFECTATIONS D'ATELIER : mutation (à partir d'une date) et prêt temporaire (retour automatique) ═══════════════════════════════════
+// emp.affectations = [{id, type:'mutation'|'pret', atelier, debut:'AAAA-MM-JJ', fin:'AAAA-MM-JJ'|'', comment}]
+//  • une mutation sans date de début = « atelier d'origine » (créée automatiquement à la 1re mutation) ; la dernière mutation en vigueur donne l'atelier de rattachement ;
+//  • un prêt prime sur la mutation pendant sa période, puis l'employé revient tout seul à son atelier de rattachement ;
+//  • une semaine est rattachée à l'atelier en vigueur sur ses jours ouvrés ; les heures déjà saisies des semaines passées ne bougent pas (sauf si on le confirme).
+function _affBornes(x){
+  const s = String(x||'');
+  if(/^\d{4}-S\d{1,2}$/.test(s)){
+    const p = s.split('-S'), l = getLundiFromSemaine(parseInt(p[0]), parseInt(p[1])), v = new Date(l); v.setDate(l.getDate()+4);
+    return [_dateLocaleISO(l), _dateLocaleISO(v)];
+  }
+  const d = (s||_dateLocaleISO(new Date())).slice(0,10); return [d,d];
+}
+function _affTri(aff){ return (aff||[]).slice().sort((a,b)=>String(a.debut||'').localeCompare(String(b.debut||''))); }
+function _atelierDeAff(emp, aff, x, avecPret){
+  const b = _affBornes(x), M = b[0], F = b[1]; let base = null, pret = null;
+  _affTri(aff).forEach(a=>{
+    if(a.type==='pret'){ if(a.debut && a.debut<=F && (!a.fin || a.fin>=M)) pret = a.atelier; }
+    else if(!a.debut || a.debut<=F) base = a.atelier;
+  });
+  return (avecPret && pret) || base || emp.atelier || '';
+}
+// Atelier d'un employé pour une semaine ('2026-S49') ou une date ('2026-12-07'), prêts compris / atelier de rattachement hors prêt
+function atelierDe(emp, x){ if(!emp) return ''; const aff = Array.isArray(emp.affectations)?emp.affectations:[]; return aff.length ? _atelierDeAff(emp,aff,x,true) : (emp.atelier||''); }
+function atelierBase(emp, x){ if(!emp) return ''; const aff = Array.isArray(emp.affectations)?emp.affectations:[]; return aff.length ? _atelierDeAff(emp,aff,x,false) : (emp.atelier||''); }
+function _majAtelierFiche(emp){ if((emp.affectations||[]).some(a=>a.type!=='pret')) emp.atelier = atelierBase(emp, _dateLocaleISO(new Date())); }
+function _affSemaineEffet(dateISO){          // 1re semaine concernée par une date de début
+  const d = new Date(dateISO+'T12:00:00'); let s = getWeekISO(d);
+  if(dateISO > _affBornes(s)[1]) s = _semaineDecalee(s,1);
+  return s;
+}
+function _affLib(s){ const p = String(s).split('-S'); return 'S'+p[1]+' / '+p[0]; }
+function _affLundiProchain(){ const d = new Date(); d.setDate(d.getDate()+(7-((d.getDay()+6)%7))); return _dateLocaleISO(d); }
+function affTags(e, today){
+  const aff = e.affectations||[]; if(!aff.length) return '';
+  let h = '';
+  const pret = aff.find(a=>a.type==='pret' && a.debut && a.debut<=today && (!a.fin || a.fin>=today));
+  if(pret) h += `<span class="emp-tag-aff" title="Prêt temporaire — retour automatique">⇄ prêté à ${esc(pret.atelier)} jusqu'au ${fmtDate(pret.fin)} (retour ${esc(atelierBase(e,today))})</span>`;
+  const fut = _affTri(aff.filter(a=>a.debut && a.debut>today))[0];
+  if(fut) h += fut.type==='pret'
+    ? `<span class="emp-tag-aff" title="Prêt à venir">⇄ prêt à ${esc(fut.atelier)} du ${fmtDate(fut.debut)} au ${fmtDate(fut.fin)}</span>`
+    : `<span class="emp-tag-aff" title="Mutation programmée">→ ${esc(fut.atelier)} le ${fmtDate(fut.debut)}</span>`;
+  return h;
+}
+function _affTagSem(emp, sem){
+  if(!(emp.affectations||[]).length) return '';
+  const a = atelierDe(emp,sem), b = atelierBase(emp,sem);
+  return a!==b ? `<span class="emp-tag-aff" title="Prêt temporaire cette semaine (atelier de rattachement : ${esc(b)})">⇄ prêt</span>` : '';
+}
+let _aff = null;
+function openAffectations(empId){
+  const emp = (state.employes||[]).find(e=>e.id===empId); if(!emp) return;
+  _aff = { empId };
+  document.getElementById('af-title').textContent = 'Changer d\'atelier — ' + emp.nom + ' ' + emp.prenom;
+  affRender(true);
+  document.getElementById('modal-affect').classList.add('show');
+}
+function affRender(reset){
+  const emp = (state.employes||[]).find(e=>e.id===_aff.empId); if(!emp) return;
+  const today = _dateLocaleISO(new Date());
+  const keep = reset ? null : { type:(document.querySelector('input[name="af-type"]:checked')||{}).value, at:(document.getElementById('af-atelier')||{}).value, d:(document.getElementById('af-debut')||{}).value, f:(document.getElementById('af-fin')||{}).value, c:(document.getElementById('af-comm')||{}).value };
+  const now = atelierDe(emp,today), base = atelierBase(emp,today);
+  const type = (keep&&keep.type)||'mutation';
+  const aff = _affTri(emp.affectations||[]);
+  const sel = (keep&&keep.at) || ATELIERS_H.find(a=>a!==now) || '';
+  const lib = a=>a.type==='pret'
+    ? `⇄ Prêt à <b>${esc(a.atelier)}</b> du ${fmtDate(a.debut)} au ${fmtDate(a.fin)}`
+    : (a.debut ? `→ Mutation vers <b>${esc(a.atelier)}</b> à partir du ${fmtDate(a.debut)}` : `Atelier d'origine : <b>${esc(a.atelier)}</b>`);
+  document.getElementById('af-contenu').innerHTML = `
+    <div style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:12px;font-size:13px">
+      <span class="${badgeStatutCls(emp.statut)}">${libStatut(emp.statut)}</span>
+      Atelier aujourd'hui : <b>${esc(now)}</b>${now!==base?` <span class="emp-tag-aff">prêt — rattachement ${esc(base)}</span>`:''}
+    </div>
+    <div style="display:flex;gap:18px;margin-bottom:10px;font-size:13px">
+      <label style="display:flex;gap:6px;align-items:center;cursor:pointer"><input type="radio" name="af-type" value="mutation" ${type==='mutation'?'checked':''} onchange="affChange()"/> <b>Mutation</b> (change d'atelier définitivement)</label>
+      <label style="display:flex;gap:6px;align-items:center;cursor:pointer"><input type="radio" name="af-type" value="pret" ${type==='pret'?'checked':''} onchange="affChange()"/> <b>Prêt temporaire</b> (retour automatique)</label>
+    </div>
+    <div class="field-2">
+      <div class="field"><label>Nouvel atelier</label><select id="af-atelier" onchange="affChange()">${ATELIERS_H.map(a=>`<option value="${a}"${a===sel?' selected':''}>${a}</option>`).join('')}</select></div>
+      <div class="field"><label>Début (à partir du)</label><input type="date" id="af-debut" value="${(keep&&keep.d)||_affLundiProchain()}" onchange="affChange()"/></div>
+    </div>
+    <div class="field-2">
+      <div class="field" id="af-fin-wrap" style="${type==='pret'?'':'display:none'}"><label>Fin du prêt (retour automatique après)</label><input type="date" id="af-fin" value="${(keep&&keep.f)||''}" onchange="affChange()"/></div>
+      <div class="field"><label>Commentaire (facultatif)</label><input type="text" id="af-comm" value="${esc((keep&&keep.c)||'')}" placeholder="Ex : renfort charpente"/></div>
+    </div>
+    <div id="af-info" style="font-size:12px;color:var(--text2);margin:2px 0 12px;min-height:30px"></div>
+    <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--text2);margin-bottom:6px">Historique des affectations</div>
+    ${aff.length ? `<table style="width:100%;min-width:0;border-collapse:collapse;font-size:12px">${aff.map(a=>`<tr style="border-bottom:1px solid var(--border)">
+        <td style="padding:5px 4px">${lib(a)}${a.comment?` <span style="color:var(--text3)">— ${esc(a.comment)}</span>`:''}</td>
+        <td style="padding:5px 4px;width:34px;text-align:right">${(a.type==='pret'||a.debut)?`<button class="btn btn-sm" title="Supprimer cette affectation" style="color:var(--red);padding:1px 6px" onclick="affSupprimer('${a.id}')">✕</button>`:''}</td></tr>`).join('')}</table>`
+      : `<div style="font-size:12px;color:var(--text3)">Aucun changement : atelier ${esc(emp.atelier||'—')} depuis l'arrivée.</div>`}
+    <div style="font-size:11px;color:var(--text3);margin-top:10px">Les nouvelles saisies, plannings et feuilles suivent l'atelier en vigueur chaque semaine. Les semaines passées restent rattachées à l'atelier où les heures ont été saisies.</div>`;
+  affChange();
+}
+function affChange(){
+  const emp = (state.employes||[]).find(e=>e.id===_aff.empId); if(!emp) return;
+  const type = (document.querySelector('input[name="af-type"]:checked')||{}).value||'mutation';
+  document.getElementById('af-fin-wrap').style.display = type==='pret' ? '' : 'none';
+  const at = document.getElementById('af-atelier').value, d = document.getElementById('af-debut').value, f = document.getElementById('af-fin').value;
+  const el = document.getElementById('af-info'); if(!d){ el.textContent = ''; return; }
+  const s = _affSemaineEffet(d), base = atelierBase(emp, d);
+  if(type==='pret'){
+    if(!f){ el.innerHTML = `Du ${fmtDate(d)} : <b>${esc(emp.nom)}</b> passe à <b>${esc(at)}</b> à partir de la semaine ${_affLib(s)} — indiquez la date de fin du prêt.`; return; }
+    const ret = _semaineDecalee(getWeekISO(new Date(f+'T12:00:00')),1);
+    el.innerHTML = `Prêté à <b>${esc(at)}</b> de la semaine ${_affLib(s)} jusqu'au ${fmtDate(f)} inclus, puis <b>retour automatique en ${esc(base)}</b> à partir de la semaine ${_affLib(ret)}.`;
+  } else {
+    el.innerHTML = `<b>${esc(emp.nom)}</b> est rattaché à <b>${esc(at)}</b> à partir de la semaine ${_affLib(s)} (avant : ${esc(base)}).`;
+  }
+}
+// Rattache les lignes d'heures de l'employé (semaines ≥ depuisSem) à l'atelier en vigueur, SANS toucher à celles qu'un utilisateur avait déplacées à la main
+function _affReclasser(emp, anciens, depuisDate){
+  const fromSem = getWeekISO(new Date(depuisDate+'T12:00:00'));
+  const prev = sem => anciens.length ? _atelierDeAff(emp, anciens, sem, true) : emp.atelier;
+  const chg = [];
+  (state.heures||[]).forEach(h=>{
+    if(h.emp_id!==emp.id || h.type_saisie==='affectation_log' || !h.atelier || !h.semaine || h.semaine<fromSem) return;
+    const nouv = atelierDe(emp, h.semaine);
+    if(h.atelier===prev(h.semaine) && nouv && nouv!==h.atelier) chg.push([h,nouv]);
+  });
+  if(chg.length){
+    const sems = [...new Set(chg.map(x=>x[0].semaine))].sort();
+    const parAt = {}; chg.forEach(x=>{ const k = x[0].atelier+' → '+x[1]; parAt[k] = (parAt[k]||0)+1; });
+    if(!confirm('Les heures déjà enregistrées de '+emp.nom+' '+emp.prenom+' seront rattachées au nouvel atelier :\n\n'+chg.length+' ligne(s), semaines '+_affLib(sems[0])+(sems.length>1?' à '+_affLib(sems[sems.length-1]):'')+'\n('+Object.keys(parAt).map(k=>k+' : '+parAt[k]).join(' ; ')+')\n\nLes semaines avant '+_affLib(fromSem)+' ne changent pas.\n\nContinuer ?')) return false;
+    chg.forEach(x=>{ x[0].atelier = x[1]; });
+  }
+  return true;
+}
+function _affTerminer(emp, msg){
+  const aff = emp.affectations||[];
+  if(aff.length && aff.every(a=>a.type!=='pret' && !a.debut)){ emp.atelier = aff[0].atelier || emp.atelier; emp.affectations = []; }   // plus aucun changement : on revient à une fiche simple
+  else _majAtelierFiche(emp);
+  scheduleSave(); renderEmployes(); try{ renderSaisieHebdo(); }catch(e){}
+  toast(msg);
+}
+function affAppliquer(){
+  const emp = (state.employes||[]).find(e=>e.id===_aff.empId); if(!emp) return;
+  const type = (document.querySelector('input[name="af-type"]:checked')||{}).value||'mutation';
+  const at = document.getElementById('af-atelier').value, debut = document.getElementById('af-debut').value, fin = document.getElementById('af-fin').value;
+  const comment = document.getElementById('af-comm').value.trim();
+  if(!debut){ alert('Indiquez la date de début.'); return; }
+  if(type==='pret'){
+    if(!fin){ alert('Indiquez la date de fin du prêt : l\'employé reviendra automatiquement dans son atelier ensuite.'); return; }
+    if(fin<debut){ alert('La date de fin du prêt est antérieure au début.'); return; }
+    if((emp.affectations||[]).some(a=>a.type==='pret' && a.debut<=fin && (!a.fin||a.fin>=debut))){ alert('Un prêt existe déjà sur cette période (voir l\'historique) : supprimez-le d\'abord.'); return; }
+  }
+  if(at===atelierBase(emp,debut)){ alert('« '+at+' » est déjà l\'atelier de rattachement à cette date.'); return; }
+  const anciens = JSON.parse(JSON.stringify(emp.affectations||[]));
+  const aff = JSON.parse(JSON.stringify(anciens));
+  if(type==='mutation' && !aff.some(a=>a.type!=='pret')) aff.unshift({id:uid(), type:'mutation', atelier:emp.atelier||'B2', debut:'', fin:'', comment:''});
+  aff.push({id:uid(), type, atelier:at, debut, fin:type==='pret'?fin:'', comment});
+  emp.affectations = aff;
+  if(_affReclasser(emp, anciens, debut)===false){ emp.affectations = anciens; return; }
+  closeModal('modal-affect');
+  _affTerminer(emp, type==='pret' ? '⇄ '+emp.nom+' prêté à '+at+' jusqu\'au '+fmtDate(fin) : '→ '+emp.nom+' rattaché à '+at+' dès la semaine '+_affLib(_affSemaineEffet(debut)));
+}
+function affSupprimer(affId){
+  const emp = (state.employes||[]).find(e=>e.id===_aff.empId); if(!emp) return;
+  const rec = (emp.affectations||[]).find(a=>a.id===affId); if(!rec) return;
+  if(!confirm('Supprimer cette affectation ?')) return;
+  const anciens = JSON.parse(JSON.stringify(emp.affectations||[]));
+  emp.affectations = anciens.filter(a=>a.id!==affId);
+  if(_affReclasser(emp, anciens, rec.debut||_dateLocaleISO(new Date()))===false){ emp.affectations = anciens; return; }
+  _affTerminer(emp, 'Affectation supprimée');
+  affRender(true);
+}
+
 // ── PLANNING RESSOURCES (imprimable + saisie horaires) ──
 // ═══ REMPLISSAGE RAPIDE DU PLANNING RESSOURCES ═══════════════════════════════════════════════════════════════
 // Au lieu d'ouvrir chaque fiche : on choisit les personnes (cases à cocher), on applique les horaires standard
@@ -6541,7 +6989,7 @@ function _planningEmpsParAtelier(sem){
     const emps = (state.employes||[]).filter(e=>{
       if(e.inactif) return false;
       const lignes = heuresSem.filter(h=>h.emp_id===e.id);
-      if((lignes[0]?.atelier||e.atelier)!==at) return false;
+      if((lignes[0]?.atelier||atelierDe(e,sem))!==at) return false;
       if(e.statut==='interim'){
         const deb=e.debut_mission||'2000-01-01', fin=e.fin_mission||'2099-12-31';
         if(deb<=vStr && fin>=lStr) return true;
@@ -6629,18 +7077,18 @@ function _stdPlan(){
         if(exist && !s.ecraser){ plan.ignorees++; return; }
         const base = {id:null, emp_id:empId, semaine:sem, jour, chantier1:'', chantier2:'', statut:emp.statut||'CDI', type_saisie:'presence', h_am:0};
         // Fermeture d'atelier ce jour-là : on la pose comme « Fermeture » (même résultat que le bouton Fermetures)
-        const ferme = (state.fermetures||[]).some(f=>f.date===dISO && (f.atelier==='all' || String(f.atelier||'').toLowerCase()===String(emp.atelier||'').toLowerCase()));
+        const ferme = (state.fermetures||[]).some(f=>f.date===dISO && (f.atelier==='all' || String(f.atelier||'').toLowerCase()===String(atelierDe(emp,sem)||'').toLowerCase()));
         let entree;
         if(!ferme && s.mode==='std' && !_stdHoraireJour(s.std,jour).trim()){ plan.joursVides=(plan.joursVides||0)+1; return; }   // jour laissé vide : rien à poser
         if(ferme){
-          entree = {...base, atelier:emp.atelier||'B1', horaire:'', absent:'Fermeture', h_mat:0, total_hebdo:0, comment:'Fermeture atelier'}; plan.fermetures++;
+          entree = {...base, atelier:atelierDe(emp,sem)||'B1', horaire:'', absent:'Fermeture', h_mat:0, total_hebdo:0, comment:'Fermeture atelier'}; plan.fermetures++;
         } else if(s.mode==='std'){
           const h = _stdHoraireJour(s.std,jour).trim(); const tot = _horaireTotal(h);
-          entree = {...base, atelier:(exist&&exist.atelier)||emp.atelier||'B2', horaire:h, absent:'', h_mat:tot, total_hebdo:tot, comment:''};
+          entree = {...base, atelier:(exist&&exist.atelier)||atelierDe(emp,sem)||'B2', horaire:h, absent:'', h_mat:tot, total_hebdo:tot, comment:''};
         } else {
           const src = _celluleSaisie(empId, _semaineDecalee(s.sem,-1), jour);
           if(!src || !src.horaire || src.absent){ plan.sansSource++; return; }     // on ne recopie ni les absences ni les cases vides
-          entree = {...base, atelier:src.atelier||emp.atelier||'B2', horaire:src.horaire, absent:'', h_mat:src.h_mat, total_hebdo:src.total_hebdo, comment:src.comment||''};
+          entree = {...base, atelier:src.atelier||atelierDe(emp,sem)||'B2', horaire:src.horaire, absent:'', h_mat:src.h_mat, total_hebdo:src.total_hebdo, comment:src.comment||''};
         }
         if(exist) plan.remplace.push(exist);
         plan.ajouts.push(entree);
@@ -6920,7 +7368,7 @@ function renderPlanningRessources(){
     const emps = employes.filter(e=>{
       if(e.inactif) return false; // exclure les désactivés
       const lignes = heuresSem.filter(h=>h.emp_id===e.id);
-      if((lignes[0]?.atelier||e.atelier)!==at) return false;
+      if((lignes[0]?.atelier||atelierDe(e,semSel))!==at) return false;
       // Pour les intérimaires : vérifier la période de mission
       if(e.statut==='interim'){
         const deb = e.debut_mission||'2000-01-01';
@@ -6952,11 +7400,11 @@ function renderPlanningRessources(){
       const pauseDeduite = joursTravailles * PAUSE_JOUR_H;
       const totalH = Math.max(0, Math.round((totalHBrut - pauseDeduite)*100)/100);
       const bg = idx%2?'background:#FAFAF8;':'';
-      const badge = emp.statut==='CDI'?'emp-badge-cdi':emp.statut==='interim'?'emp-badge-interim':'emp-badge-cdd';
+      const badge = badgeStatutCls(emp.statut);
 
       html += `<tr style="${bg}">
         <td style="padding:6px 12px;font-weight:600;font-size:12px;border:1px solid var(--border)">${esc(emp.nom)} ${esc(emp.prenom)}</td>
-        <td style="padding:6px 8px;text-align:center;border:1px solid var(--border)"><span class="${badge}" style="font-size:9px">${emp.statut==='CDI'?'CDI':'Int.'}</span></td>
+        <td style="padding:6px 8px;text-align:center;border:1px solid var(--border)"><span class="${badge}" style="font-size:9px">${libStatutCourt(emp.statut)}</span></td>
         ${JOURS_SEMAINE.map(j=>{
           const l = lignes.find(x=>x.jour===j&&x.type_saisie==='presence') || lignes.find(x=>x.jour===j&&x.horaire) || lignes.find(x=>x.jour===j&&x.absent&&!x.chantier1) || null;
           const abs = l?.absent||'';
@@ -7308,7 +7756,7 @@ function appliquerFermetures(){
         id: uid(),
         emp_id: emp.id,
         semaine, jour: jourNom,
-        atelier: emp.atelier||'B1',
+        atelier: atelierDe(emp,semaine)||'B1',
         horaire: '', absent: 'Fermeture',
         h_mat: 0, h_am: 0, total_hebdo: 0,
         chantier1: '', chantier2: '',
@@ -7807,7 +8255,7 @@ function appliquerAffectationLog(semaine, atelierCible){
         id: uid(),
         emp_id: emp.id,
         semaine, jour: 'Lundi',
-        atelier: emp.cariste_atelier || emp.atelier,
+        atelier: emp.cariste_atelier || atelierDe(emp,semaine),
         chantier1: ch, chantier2: '',
         h_mat: hAff, h_am: 0,
         total_hebdo: hAff,
@@ -8125,7 +8573,7 @@ function exportPDFInterim(empId, semaine){
     <div class="info-grid">
       <div class="info-row"><span class="info-label">Entreprise utilisatrice :</span> ROUSSEAU CONSTRUCTION</div>
       <div class="info-row"><span class="info-label">Intérimaire :</span> ${emp.nom} ${emp.prenom}</div>
-      <div class="info-row"><span class="info-label">Atelier / Service :</span> ${lignesChantier[0]?.atelier||emp.atelier||'—'}</div>
+      <div class="info-row"><span class="info-label">Atelier / Service :</span> ${lignesChantier[0]?.atelier||atelierDe(emp,semaine)||'—'}</div>
       <div class="info-row"><span class="info-label">Période :</span> du ${String(lundi.getDate()).padStart(2,'0')}/${String(lundi.getMonth()+1).padStart(2,'0')} au ${String(new Date(lundi.getTime()+4*86400000).getDate()).padStart(2,'0')}/${String(new Date(lundi.getTime()+4*86400000).getMonth()+1).padStart(2,'0')}/${yr}</div>
     </div>
     <table>
@@ -8273,14 +8721,14 @@ function exportPDFCDI(empId, semaine){
       </div>
       <div class="meta">
         <div><strong>Semaine N°\u00a0${wn}</strong> — ${yr}</div>
-        <div>Atelier : <strong>${lignesChantier[0]?.atelier||emp.atelier||'—'}</strong></div>
+        <div>Atelier : <strong>${lignesChantier[0]?.atelier||atelierDe(emp,semaine)||'—'}</strong></div>
         <div>Contrat : <strong>CDI</strong></div>
       </div>
     </div>
     <div class="info-grid">
       <div class="info-row"><span class="info-label">Entreprise :</span> ROUSSEAU CONSTRUCTION</div>
       <div class="info-row"><span class="info-label">Employé :</span> ${emp.nom} ${emp.prenom} &nbsp;—&nbsp; <span class="info-label">Matricule :</span> ${esc(emp.matricule||'—')}</div>
-      <div class="info-row"><span class="info-label">Atelier / Service :</span> ${lignesChantier[0]?.atelier||emp.atelier||'—'}</div>
+      <div class="info-row"><span class="info-label">Atelier / Service :</span> ${lignesChantier[0]?.atelier||atelierDe(emp,semaine)||'—'}</div>
       <div class="info-row"><span class="info-label">Période :</span> du ${String(lundi.getDate()).padStart(2,'0')}/${String(lundi.getMonth()+1).padStart(2,'0')} au ${String(new Date(lundi.getTime()+4*86400000).getDate()).padStart(2,'0')}/${String(new Date(lundi.getTime()+4*86400000).getMonth()+1).padStart(2,'0')}/${yr}</div>
     </div>
     <table>
@@ -8412,7 +8860,7 @@ function renderVueMacro(){
     const plageFinStr = semaines.length ? semaines[semaines.length-1].jours[4].date.toISOString().slice(0,10) : '2099-12-31';
 
     const empsAt = employes.filter(e=>{
-      if(e.atelier!==at) return false;
+      if(atelierDe(e,plageDebStr)!==at && atelierDe(e,plageFinStr)!==at) return false;
       if(e.inactif) return false;
       if(e.statut==='interim'){
         const deb = e.debut_mission||'2000-01-01';
@@ -8438,12 +8886,12 @@ function renderVueMacro(){
     empsAt.forEach((emp, idx)=>{
       const empFinDiv = emp.fin_mission ? ('<div style="font-size:9px;color:'+(emp.fin_mission<today?'#C0392B':'#888')+'">&#x1F4C5; '+fmtDate(emp.fin_mission)+(emp.fin_mission<today?' &#9888;':'')+'</div>') : '';
       const rowBg = idx%2?'#FAFAF8':'#FFFFFF';
-      const badge = emp.statut==='CDI'?'emp-badge-cdi':'emp-badge-interim';
+      const badge = badgeStatutCls(emp.statut);
 
       html += `<tr style="background:${rowBg}">
         <td style="padding:5px 8px;font-weight:600;font-size:12px;border:1px solid var(--border);position:sticky;left:0;background:${rowBg};z-index:1;white-space:nowrap">
           ${emp.matricule?`<span style="font-size:8px;color:var(--text3);display:block">#${esc(emp.matricule)}</span>`:''}
-          ${esc(emp.nom)} ${esc(emp.prenom)} <span class="${badge}" style="font-size:8px">${emp.statut==='CDI'?'CDI':'Int.'}</span>
+          ${esc(emp.nom)} ${esc(emp.prenom)} <span class="${badge}" style="font-size:8px">${libStatutCourt(emp.statut)}</span>
           ${empFinDiv}
         </td>
         ${semaines.map((s,si)=>s.jours.map((j,ji)=>{
@@ -9830,7 +10278,7 @@ function renderAbsencesDashboard(){
       ${rows.map((a,i)=>{
         const autre = Object.entries(a.jours).filter(([k])=>!typesConnus.includes(k)).reduce((s,[,v])=>s+v,0);
         const total = Object.values(a.jours).reduce((s,v)=>s+v,0);
-        const badge = a.statut==='CDI'?'emp-badge-cdi':a.statut==='interim'?'emp-badge-interim':'emp-badge-cdd';
+        const badge = badgeStatutCls(a.statut);
         return '<tr style="'+(i%2?'background:#FAFAF8;':'')+'border-bottom:1px solid var(--border)">' +
           '<td style="font-weight:500;padding:8px 12px">'+esc(a.nom)+'</td>' +
           '<td style="text-align:center;padding:8px 12px"><span class="'+badge+'" style="font-size:9px">'+a.statut+'</span></td>' +
@@ -9920,11 +10368,11 @@ function renderAlertesSaisie(){
         </tr></thead>
         <tbody>
           ${alertes.map((a,i)=>{
-            const badge = a.emp.statut==='CDI'?'emp-badge-cdi':a.emp.statut==='interim'?'emp-badge-interim':'emp-badge-cdd';
+            const badge = badgeStatutCls(a.emp.statut);
             const urgence = a.semManquantes.length >= 3 ? 'var(--red)' : a.semManquantes.length >= 2 ? 'var(--orange)' : 'var(--text)';
             return `<tr style="${i%2?'background:#FDF8F8;':'background:#fff;'}border-bottom:1px solid var(--red-border)">
               <td style="padding:9px 14px;font-weight:600;font-size:13px">${esc(a.emp.nom)} ${esc(a.emp.prenom)}</td>
-              <td style="padding:9px 14px;text-align:center"><span class="${badge}" style="font-size:10px">${a.emp.statut==='CDI'?'CDI':a.emp.statut==='interim'?'Intérim':'CDD'}</span></td>
+              <td style="padding:9px 14px;text-align:center"><span class="${badge}" style="font-size:10px">${libStatut(a.emp.statut)}</span></td>
               <td style="padding:9px 14px">
                 <div style="display:flex;gap:5px;flex-wrap:wrap">
                   ${a.semManquantes.map(s=>`
@@ -9971,6 +10419,7 @@ async function renderDashboard(){
   const empsActifs = employes.filter(e=>!e.inactif && !(e.fin_mission && e.fin_mission < today));
   const totalCDI = empsActifs.filter(e=>e.statut==='CDI').length;
   const totalInterim = empsActifs.filter(e=>e.statut==='interim').length;
+  const totalApp = empsActifs.filter(e=>e.statut==='apprenti').length;
 
   // Heures par semaine (chantier + affectation log)
   const hLignes = heures.filter(h=>h.chantier1 && h.type_saisie!=='presence');
@@ -9988,7 +10437,7 @@ async function renderDashboard(){
 
   // ══ KPI CARDS ══
   html += `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:20px">
-    ${kpiCard('👥','Équipe active',totalCDI+totalInterim+' pers.',totalCDI+' CDI · '+totalInterim+' Int.','var(--blue)')}
+    ${kpiCard('👥','Équipe active',(totalCDI+totalInterim+totalApp)+' pers.',totalCDI+' CDI · '+(totalApp?totalApp+' App. · ':'')+totalInterim+' Int.','var(--blue)')}
     ${kpiCard('📐','M² prod. MOB B2',Math.round(m2Total)+' m²','Atelier B2 — depuis début','var(--teal)')}
     ${m2DernSem?kpiCard('📅','Dernière semaine','S'+String(m2DernSem.semaine).padStart(2,'0')+' — '+m2DernSem.m2_total.toFixed(0)+' m²','Bardé: '+m2DernSem.m2_barde.toFixed(0)+' · Std: '+m2DernSem.m2_std.toFixed(0),'var(--orange)'):''}
     ${kpiCard('🏗️','Chantiers',state.chantiers.length+' actifs',state.tranches.length+' tranches','var(--purple)')}
@@ -10213,7 +10662,7 @@ function buildHeuresChart(hLignes, employes, semaines12){
   const sems = [...semaines12].sort();
   const data = sems.map(sem=>{
     const lignes = hLignes.filter(h=>h.semaine===sem);
-    const hCDI = lignes.filter(h=>{ const e=employes.find(x=>x.id===h.emp_id); return e?.statut==='CDI'; }).reduce((s,h)=>s+(+h.h_mat||0)+(+h.h_am||0),0);
+    const hCDI = lignes.filter(h=>{ const e=employes.find(x=>x.id===h.emp_id); return estCDIlike(e?.statut); }).reduce((s,h)=>s+(+h.h_mat||0)+(+h.h_am||0),0);
     const hInt = lignes.filter(h=>{ const e=employes.find(x=>x.id===h.emp_id); return e?.statut==='interim'; }).reduce((s,h)=>s+(+h.h_mat||0)+(+h.h_am||0),0);
     const [yr,sw] = sem.split('-S');
     return {sem, sw, yr, hCDI, hInt, total:hCDI+hInt};
@@ -12052,7 +12501,7 @@ function openPrintAteliers(){
     const hasEmps = employes.some(e=>{
       if(e.inactif) return false;
       const lignes = heuresSem.filter(h=>h.emp_id===e.id);
-      return (lignes[0]?.atelier||e.atelier)===at;
+      return (lignes[0]?.atelier||atelierDe(e,semSel))===at;
     });
 
     const row = document.createElement('label');
