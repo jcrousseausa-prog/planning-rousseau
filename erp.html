@@ -1944,7 +1944,7 @@ let _derniereSaisie = 0;
 let _dernierCheck = 0;
 let _checkEnCours = false;
 
-const ERP_BUILD = '04/12/2026-a';
+const ERP_BUILD = '04/12/2026-b';
 window.__ERP_BUILD=ERP_BUILD; window.__ERP_TAB=Math.random().toString(36).slice(2,8);   // identifie cet onglet dans la liste des sessions connectées
 let _evtLog=[];
 function _evt(m){ try{ _evtLog.push(new Date().toLocaleTimeString('fr-FR')+' '+m); if(_evtLog.length>40) _evtLog=_evtLog.slice(-40); }catch(e){} }
@@ -6789,6 +6789,12 @@ function _affSemaineEffet(dateISO){          // 1re semaine concernée par une d
   if(dateISO > _affBornes(s)[1]) s = _semaineDecalee(s,1);
   return s;
 }
+// Prêts (d'un autre atelier que `at`) qui couvrent la semaine `sem`
+function _affPretsSurSemaine(emp, sem, at){
+  const b = _affBornes(sem), M = b[0], F = b[1];
+  return (emp.affectations||[]).filter(a=>a.type==='pret' && a.debut && a.debut<=F && (!a.fin || a.fin>=M) && a.atelier!==at);
+}
+function _affVeille(dateISO){ const d = new Date(dateISO+'T12:00:00'); d.setDate(d.getDate()-1); return _dateLocaleISO(d); }
 function _affLib(s){ const p = String(s).split('-S'); return 'S'+p[1]+' / '+p[0]; }
 function _affLundiProchain(){ const d = new Date(); d.setDate(d.getDate()+(7-((d.getDay()+6)%7))); return _dateLocaleISO(d); }
 function affTags(e, today){
@@ -6859,6 +6865,17 @@ function affChange(){
   const at = document.getElementById('af-atelier').value, d = document.getElementById('af-debut').value, f = document.getElementById('af-fin').value;
   const el = document.getElementById('af-info'); if(!d){ el.textContent = ''; return; }
   const s = _affSemaineEffet(d), base = atelierBase(emp, d);
+  const bloq = _affPretsSurSemaine(emp, s, at);
+  if(type==='mutation' && at===base){
+    el.innerHTML = bloq.length
+      ? `⚠ <b>${esc(at)}</b> est déjà l'atelier de rattachement, mais ${bloq.map(a=>`le prêt à <b>${esc(a.atelier)}</b> (${fmtDate(a.debut)} → ${fmtDate(a.fin)})`).join(' et ')} le garde ailleurs. <b>Appliquer = mettre fin au prêt</b> : retour en <b>${esc(at)}</b> dès la semaine ${_affLib(s)}.`
+      : `<b>${esc(emp.nom)}</b> est déjà rattaché à <b>${esc(at)}</b> à cette date : rien à changer.`;
+    return;
+  }
+  if(type==='mutation' && bloq.length){
+    el.innerHTML = `<b>${esc(emp.nom)}</b> est rattaché à <b>${esc(at)}</b> à partir de la semaine ${_affLib(s)} (avant : ${esc(base)}). ⚠ Le prêt à <b>${esc(bloq[0].atelier)}</b> en cours (jusqu'au ${fmtDate(bloq[0].fin)}) reste prioritaire : il restera en ${esc(bloq[0].atelier)} jusque-là — supprimez le prêt (✕) pour qu'il passe tout de suite en ${esc(at)}.`;
+    return;
+  }
   if(type==='pret'){
     if(!f){ el.innerHTML = `Du ${fmtDate(d)} : <b>${esc(emp.nom)}</b> passe à <b>${esc(at)}</b> à partir de la semaine ${_affLib(s)} — indiquez la date de fin du prêt.`; return; }
     const ret = _semaineDecalee(getWeekISO(new Date(f+'T12:00:00')),1);
@@ -6903,7 +6920,24 @@ function affAppliquer(){
     if(fin<debut){ alert('La date de fin du prêt est antérieure au début.'); return; }
     if((emp.affectations||[]).some(a=>a.type==='pret' && a.debut<=fin && (!a.fin||a.fin>=debut))){ alert('Un prêt existe déjà sur cette période (voir l\'historique) : supprimez-le d\'abord.'); return; }
   }
-  if(at===atelierBase(emp,debut)){ alert('« '+at+' » est déjà l\'atelier de rattachement à cette date.'); return; }
+  if(at===atelierBase(emp,debut)){
+    // Retour dans l'atelier de rattachement alors qu'un prêt le garde ailleurs : on met fin au prêt à partir de la date
+    const bloq = type==='mutation' ? _affPretsSurSemaine(emp, _affSemaineEffet(debut), at) : [];
+    if(!bloq.length){ alert('« '+at+' » est déjà l\'atelier de rattachement à cette date.'); return; }
+    if(!confirm('Mettre fin au prêt à '+bloq.map(a=>a.atelier+' ('+fmtDate(a.debut)+' → '+fmtDate(a.fin)+')').join(' et ')+' à partir du '+fmtDate(debut)+' ?\n\n'+emp.nom+' '+emp.prenom+' reviendra en '+at+' dès la semaine '+_affLib(_affSemaineEffet(debut))+'.')) return;
+    const anc = JSON.parse(JSON.stringify(emp.affectations||[]));
+    const ids = new Set(bloq.map(a=>a.id));
+    emp.affectations = JSON.parse(JSON.stringify(anc)).map(a=>{
+      if(!ids.has(a.id)) return a;
+      if(a.debut>=debut) return null;                       // le prêt n'avait pas encore commencé à cette date : supprimé
+      a.fin = _affVeille(debut); return a;                  // sinon raccourci à la veille
+    }).filter(Boolean);
+    const depuis = bloq.reduce((m,a)=>a.debut<m?a.debut:m, debut);
+    if(_affReclasser(emp, anc, depuis<debut?debut:depuis)===false){ emp.affectations = anc; return; }
+    closeModal('modal-affect');
+    _affTerminer(emp, '↩ Prêt terminé : '+emp.nom+' de retour en '+at+' dès la semaine '+_affLib(_affSemaineEffet(debut)));
+    return;
+  }
   const anciens = JSON.parse(JSON.stringify(emp.affectations||[]));
   const aff = JSON.parse(JSON.stringify(anciens));
   if(type==='mutation' && !aff.some(a=>a.type!=='pret')) aff.unshift({id:uid(), type:'mutation', atelier:emp.atelier||'B2', debut:'', fin:'', comment:''});
@@ -6999,6 +7033,19 @@ function _planningEmpsParAtelier(sem){
     });
     return {at, label: labels[at]||'Usinage', emps};
   }).filter(g=>g.emps.length);
+}
+function fusionnerDoublonsPresence(empId, sem){
+  const emp = (state.employes||[]).find(e=>e.id===empId);
+  const par = {};
+  (state.heures||[]).filter(h=>h.emp_id===empId && h.semaine===sem && h.type_saisie==='presence').forEach(l=>{ (par[l.jour] = par[l.jour]||[]).push(l); });
+  const suppr = [];
+  Object.values(par).forEach(a=>{ if(a.length>1){ const garde = a.find(x=>x.absent) || a.find(x=>x.horaire) || a[0]; a.forEach(x=>{ if(x!==garde) suppr.push(x); }); } });
+  if(!suppr.length){ toast('Aucun doublon'); return; }
+  if(!confirm((emp?emp.nom+' '+emp.prenom+' : ':'')+suppr.length+' ligne(s) de présence en double sur la semaine '+_affLib(sem)+' vont être supprimées (une seule ligne conservée par jour ; les heures chantier ne sont pas touchées).\n\nContinuer ?')) return;
+  const ids = new Set(suppr.map(x=>x.id));
+  state.heures = state.heures.filter(h=>!ids.has(h.id));
+  scheduleSave(); renderPlanningRessources();
+  toast('✓ '+suppr.length+' doublon(s) supprimé(s)');
 }
 function _celluleSaisie(empId, sem, jour){
   return (state.heures||[]).find(h=>h.emp_id===empId && h.semaine===sem && h.jour===jour && (h.type_saisie==='presence' || h.horaire || (h.absent && !h.chantier1))) || null;
@@ -7348,7 +7395,7 @@ function renderPlanningRessources(){
     <table style="width:100%;border-collapse:collapse;min-width:750px">
       <thead>
         <tr>
-          <th style="background:#1A4F8A;color:#fff;padding:8px 12px;text-align:left;border:1px solid rgba(255,255,255,.2);min-width:160px">Employé</th>
+          <th style="background:#1A4F8A;color:#fff;padding:8px 12px;text-align:left;border:1px solid rgba(255,255,255,.2);min-width:160px"><div style="display:flex;align-items:center;justify-content:space-between;gap:12px"><span>Employé</span><span style="font-weight:800;font-size:17px;color:#fff;letter-spacing:.02em" title="Semaine ${sw} — ${yr}">S${sw}</span></div></th>
           <th style="background:#1A4F8A;color:#fff;padding:8px 8px;text-align:center;border:1px solid rgba(255,255,255,.2);width:60px">Statut</th>
           ${JOURS_SEMAINE.map((j,i)=>`<th style="background:#1A4F8A;color:#fff;padding:8px 10px;text-align:center;border:1px solid rgba(255,255,255,.2);min-width:120px">${j}<br><span style="font-size:10px;opacity:.8;font-weight:400">${dateJours[i]}</span></th>`).join('')}
           <th style="background:#1A4F8A;color:#fff;padding:8px 8px;text-align:center;border:1px solid rgba(255,255,255,.2);width:70px">Total H<br><span style="font-size:9px;opacity:.8;font-weight:400">pause ${PAUSE_JOUR_H*60}min/j déduite</span></th>
@@ -7403,7 +7450,7 @@ function renderPlanningRessources(){
       const badge = badgeStatutCls(emp.statut);
 
       html += `<tr style="${bg}">
-        <td style="padding:6px 12px;font-weight:600;font-size:12px;border:1px solid var(--border)">${esc(emp.nom)} ${esc(emp.prenom)}</td>
+        <td style="padding:6px 12px;font-weight:600;font-size:12px;border:1px solid var(--border)">${esc(emp.nom)} ${esc(emp.prenom)}${_affTagSem(emp,semSel)}${JOURS_SEMAINE.some(j=>lignes.filter(x=>x.jour===j&&x.type_saisie==='presence').length>1)?` <span title="Un même jour est compté deux fois (lignes de présence en double) : le total est faussé. Cliquez pour ne garder qu'une ligne par jour." onclick="fusionnerDoublonsPresence('${emp.id}','${semSel}')" style="cursor:pointer;color:var(--red);background:var(--red-bg);border:1px solid var(--red-border);font-size:9px;font-weight:700;padding:1px 5px;border-radius:8px;margin-left:4px">⚠ doublon</span>`:''}</td>
         <td style="padding:6px 8px;text-align:center;border:1px solid var(--border)"><span class="${badge}" style="font-size:9px">${libStatutCourt(emp.statut)}</span></td>
         ${JOURS_SEMAINE.map(j=>{
           const l = lignes.find(x=>x.jour===j&&x.type_saisie==='presence') || lignes.find(x=>x.jour===j&&x.horaire) || lignes.find(x=>x.jour===j&&x.absent&&!x.chantier1) || null;
