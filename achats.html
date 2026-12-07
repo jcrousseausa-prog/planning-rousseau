@@ -1200,6 +1200,7 @@ async function init() {
   setSyncPill('saving','Chargement...');
   await Promise.all([loadChantiers(), loadData(), loadCdesFournisseur(), loadFournisseursSource()]);
   composerFournisseurs();
+  setTimeout(()=>{ try { majStatutsAchats(null); } catch(e) { console.warn(e); } }, 1500);   // rattrapage : statuts ACHATS des commandes déjà réceptionnées
   populateFournSelects();
   populateChantierSelects();
   renderCdesFournisseur();
@@ -1440,7 +1441,7 @@ function cfBadgeStatut(v) {
   const t = cfNorm(v);
   if (!t) return '';
   let cls = 'badge-gray';
-  if (/recu|livre|termin|solde|ok/.test(t)) cls = 'badge-green';
+  if (/recu|receptionn|livre|termin|solde|ok/.test(t)) cls = 'badge-green';
   else if (/annul|litige|refus/.test(t)) cls = 'badge-red';
   else if (/attente|cours|devis|partiel|relance/.test(t)) cls = 'badge-orange';
   else if (/command|valid|envoy|pass/.test(t)) cls = 'badge-blue';
@@ -1941,7 +1942,7 @@ function renderCdes() {
     const totalQte = (cde.lignes||[]).reduce((s,l)=>s+(l.qte||0),0);
     const recueQte = (cde.lignes||[]).reduce((s,l)=>s+(l.recue||0),0);
     const pct = totalQte>0 ? Math.min(100,Math.round(recueQte/totalQte*100)) : 0;
-    return `<div class="cde-card">
+    return `<div class="cde-card" id="cde-card-${cde.id}">
       <div class="cde-header" onclick="toggleCde('${cde.id}')">
         <span class="chevron${cde.open?' open':''}">▶</span>
         <span class="status-dot" style="background:${dotColor}"></span>
@@ -1973,6 +1974,7 @@ function renderCdes() {
           <span class="prog-label">${pct}%</span>
           <span style="font-size:11px;color:var(--text2)">reçu (${fmtQte(recueQte)} / ${fmtQte(totalQte)})</span>
         </div>
+        ${blocBRCommande(cde)}
         ${cde.comment?`<div style="background:var(--bg);border:1px solid var(--border);border-radius:7px;padding:8px 12px;font-size:12px;margin-bottom:12px;color:var(--text2)">${esc(cde.comment)}</div>`:''}
         <table class="lignes-table">
           <thead><tr>
@@ -2002,6 +2004,59 @@ function renderCdes() {
   }).join('');
 }
 function toggleCde(id) { const c=state.commandes.find(x=>x.id===id);if(c){c.open=!c.open;renderCdes();} }
+// ── Lien commande → bons de réception (BR) : liste les BR de la commande, clic = ouvre l'onglet « Bons de réception » sur ce bon ──
+function receptionsDeCde(cde) {
+  const num = normNumBC(cde.num);
+  return state.receptions.filter(r => r.cdeId===cde.id || (num && normNumBC(r.cdeNum)===num))
+    .slice().sort((a,b)=>String(b.blDate||b.date||'').localeCompare(String(a.blDate||a.date||'')));
+}
+function blocBRCommande(cde) {
+  const brs = receptionsDeCde(cde);
+  const titre = '<span style="font-size:10px;color:var(--text3);font-weight:600;text-transform:uppercase;margin-right:4px">Bons de réception</span>';
+  if (!brs.length) return `<div class="no-print" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:-4px 0 12px;font-size:12px">${titre}<span style="color:var(--text3)">aucun pour cette commande</span></div>`;
+  return `<div class="no-print" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:-4px 0 12px;font-size:12px">${titre}
+    ${brs.map(r=>`<a href="#" onclick="ouvrirBR('${r.id}');return false" title="Ouvrir ce bon dans l'onglet « Bons de réception »" style="display:inline-flex;align-items:center;gap:5px;border:1px solid var(--border);border-radius:6px;padding:2px 8px;text-decoration:none;color:var(--blue);background:var(--bg)"><b style="font-family:'DM Mono',monospace">${esc(recepNumero(r))}</b><span style="color:var(--text3)">${fmtDate(r.blDate||r.date)}</span></a>`).join('')}
+    ${brs.length>1?`<a href="#" onclick="voirBRCommande('${cde.id}');return false" style="color:var(--blue);font-weight:600;margin-left:4px">→ voir les ${brs.length} bons</a>`:''}
+  </div>`;
+}
+function _afficherReceptions(cibles, recherche) {
+  ['recep-fil-fourn','recep-debut','recep-fin'].forEach(id=>{ const e=document.getElementById(id); if (e) e.value=''; });
+  const per = document.getElementById('recep-periode'); if (per) per.value = 'tout';
+  const q = document.getElementById('recep-search'); if (q) q.value = recherche || '';
+  state.receptions.forEach(r=>{ r.open = cibles.includes(r); });
+  renderReceptions();
+  allerEcran('receptions');
+  setTimeout(()=>{ const row = cibles[0] && document.getElementById('recep-row-'+cibles[0].id); if (row) row.scrollIntoView({block:'center'}); }, 150);
+}
+// ── Lien BR → commande : ouvre l'onglet « Commandes fournisseur » filtré sur le n° de commande (tableau ACHATS + commande de test dépliée si elle existe) ──
+function ouvrirCdeDepuisBR(recId) {
+  const r = state.receptions.find(x=>x.id===recId); if (!r) return;
+  const num = String(r.cdeNum||'').trim(), nn = normNumBC(num);
+  ['cf-fil-statut','cf-fil-chantier','cf-fil-fourn'].forEach(id=>{ const e=document.getElementById(id); if (e) e.value=''; });
+  const q = document.getElementById('cf-search'); if (q) q.value = num;
+  try { cfPage = 1; renderCdesFournisseur(); } catch(e) { console.warn(e); }
+  const cde = state.commandes.find(c=>c.id===r.cdeId) || (nn && state.commandes.find(c=>normNumBC(c.num)===nn));
+  const zoneTest = document.getElementById('cde-test-zone');
+  const testVisible = zoneTest && zoneTest.style.display !== 'none';
+  if (cde && testVisible) {
+    ['cde-fil-statut','cde-fil-chantier'].forEach(id=>{ const e=document.getElementById(id); if (e) e.value=''; });
+    const qt = document.getElementById('cde-search'); if (qt) qt.value = cde.num || '';
+    cde.open = true; renderCdes();
+  }
+  allerEcran('cdes');
+  setTimeout(()=>{
+    const cible = (cde && testVisible) ? document.getElementById('cde-card-'+cde.id) : document.getElementById('cf-tbody');
+    if (cible) cible.scrollIntoView({block: (cde && testVisible) ? 'center' : 'start'});
+  }, 150);
+}
+function ouvrirBR(id) {
+  const r = state.receptions.find(x=>x.id===id); if (!r) return;
+  _afficherReceptions([r], recepNumero(r)!=='—' ? recepNumero(r) : (r.cdeNum||''));
+}
+function voirBRCommande(cdeId) {
+  const cde = state.commandes.find(x=>x.id===cdeId); if (!cde) return;
+  _afficherReceptions(receptionsDeCde(cde), cde.num||'');
+}
 // ═══ IMPRESSION COMMANDE ══════════════════════════════════════════════════
 function openPrintCde(id) {
   const cde = state.commandes.find(c=>c.id===id);
@@ -2330,7 +2385,7 @@ function trouverCdeReception(texte) {
 }
 // ── Recherche d'une commande PAR FOURNISSEUR (quand le bon de livraison / le n° BC manque) ──
 function fournNormRec(s) { return cfNorm(s).replace(/[^a-z0-9]+/g,' ').trim(); }
-function cfLigneClose(statut) { return /recu|livre|annul|solde|termin|refus|litige/.test(cfNorm(statut)); }
+function cfLigneClose(statut) { return /recu|receptionn|livre|annul|solde|termin|refus|litige/.test(cfNorm(statut)); }
 // Commandes encore à réceptionner (ERP + tableau ACHATS) : [{num, fourn, chantier, date, nb, statut}]
 function toutesCommandesOuvertes() {
   const out = new Map();
@@ -2612,6 +2667,78 @@ function getLignesReception() {
 }
 let _recEnvoi = false;
 // Le bon n'est annoncé « enregistré » et imprimé qu'une fois le serveur d'accord ET le bon relu dans l'onglet ACH_J_Receptions (retour serveur)
+// ═══ STATUT DANS LE TABLEAU ACHATS (Google Sheet) après réception ═════════════
+// Chaque ligne du tableau ACHATS = une ligne de commande. Après réception : PARTIEL si une partie est reçue, RÉCEPTIONNÉ si tout est reçu.
+// On ne fait que « monter » le statut (COMMANDÉ → PARTIEL → RÉCEPTIONNÉ) ; un statut ANNULÉ, LITIGE, etc. n'est jamais touché (contrôle aussi côté serveur).
+function _rangStatutAchats(v) {
+  const t = cfNorm(v);
+  if (!t) return 0;
+  if (/receptionn|recu|livre/.test(t)) return 3;
+  if (/partiel/.test(t)) return 2;
+  if (/command|valid|envoy|attente|cours|pass/.test(t)) return 1;
+  return -1;                                    // autre statut (annulé, litige, facturé…) : on n'y touche pas
+}
+function _statutVoulu(l) {
+  const q = Number(l.qte)||0, r = Number(l.recue)||0;
+  if (r <= 0) return '';
+  return (q > 0 && r < q - 1e-9) ? 'PARTIEL' : 'RECEPTIONNE';
+}
+// Associe chaque ligne de commande ERP à sa ligne du tableau ACHATS : même désignation d'abord, sinon même rang (bc-NUM-2 = 2e ligne de ce n°)
+function _lignesAchatsDeCde(cde) {
+  const cf = state.cf; if (!cf || !cf.lignes.length) return [];
+  const C = colonnesAchats(); if (!C.id || !C.st) return [];
+  const num = normNumBC(cde.num);
+  const rows = cf.lignes.filter(l=>normNumBC(l[C.id])===num);
+  if (!rows.length) return [];
+  const pris = new Set(), out = [];
+  (cde.lignes||[]).forEach((l,i)=>{
+    const m = /-(\d+)$/.exec(String(l.id||'')); const rang = m ? parseInt(m[1],10) : i+1;
+    const d = normaliserDesignation(l.desc);
+    let k = rows.findIndex((r,j)=>!pris.has(j) && d && normaliserDesignation(r[C.des])===d);
+    if (k < 0 && rows[rang-1] && !pris.has(rang-1)) k = rang-1;
+    if (k < 0) return;
+    pris.add(k);
+    out.push({ ligne: l, row: rows[k], rang });
+  });
+  return out;
+}
+let _majAchatsEnCours = false, _majAchatsAbsente = false;
+async function majStatutsAchats(nums) {
+  if (_majAchatsEnCours || _majAchatsAbsente) return;
+  const cf = state.cf; if (!cf || !cf.lignes.length) return;
+  const C = colonnesAchats(); if (!C.st) return;
+  const voulus = nums ? new Set(nums.map(normNumBC)) : null;
+  const envois = [];
+  state.commandes.forEach(cde=>{
+    if (!cde.num || (voulus && !voulus.has(normNumBC(cde.num)))) return;
+    const lignes = [];
+    _lignesAchatsDeCde(cde).forEach(({ligne,row,rang})=>{
+      const st = _statutVoulu(ligne); if (!st) return;
+      const actuel = _rangStatutAchats(row[C.st]);
+      if (actuel < 0 || actuel >= (st==='PARTIEL'?2:3)) return;      // déjà à jour, ou statut à ne pas toucher
+      lignes.push({ rang, designation: String(row[C.des]||ligne.desc||''), statut: st });
+    });
+    if (lignes.length) envois.push({ num: normNumBC(cde.num), lignes });
+  });
+  if (!envois.length) return;
+  _majAchatsEnCours = true;
+  try {
+    const res = await fetch(APPS_SCRIPT_URL, {method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({action:'majStatutAchats', commandes: envois, par: (_user && (_user.nom||_user.login)) || ''})});
+    const r = await res.json();
+    if (!r || !r.ok) {
+      if (r && /action|inconnu|unknown/i.test(String(r.error||''))) _majAchatsAbsente = true;   // Apps Script pas encore mis à jour : on n'insiste pas
+      console.warn('majStatutAchats', r);
+      toast('⚠ Statut non mis à jour dans le tableau ACHATS' + (r && r.error ? ' : ' + r.error : ''));
+      return;
+    }
+    if (r.modifiees > 0) {
+      toast('📋 Tableau ACHATS : ' + r.modifiees + ' ligne(s) passée(s) en PARTIEL / RÉCEPTIONNÉ');
+      await loadCdesFournisseur(); renderCdesFournisseur(); renderRecapCommandes();
+    }
+    if (r.introuvables && r.introuvables.length) console.warn('majStatutAchats — lignes non trouvées dans ACHATS :', r.introuvables);
+  } catch(e) { console.warn('majStatutAchats', e); }
+  finally { _majAchatsEnCours = false; }
+}
 function receptionConfirmeeServeur(id) {
   const r = _dernierRetour;
   if (r && Array.isArray(r.receptions_ids)) return r.receptions_ids.indexOf(id) >= 0;
@@ -2737,6 +2864,7 @@ async function saveReception() {
   closeModal('modal-reception');
   if (okSrv) {
     toast('✅ Réception ' + (reception.brNumero || reception.blNumero) + ' enregistrée sur le serveur' + _txtDuree() + ' — stock mis à jour');
+    majStatutsAchats([cde.num]);
     if (encoreOuvert) openPrintBL(reception.id);
   } else {
     alert('⚠ ATTENTION : le bon de réception ' + (reception.brNumero || reception.blNumero) + ' n\'est PAS encore enregistré sur le serveur (après ' + _dureeSave + ' s).\n\nMotif : ' + (_saveErreur || 'non confirmé') + '\n\nLe bon est conservé dans cette page et la page réessaie toute seule toutes les 15 secondes. NE FERMEZ PAS la page tant que le bandeau rouge est affiché. Le bon pourra ensuite être imprimé depuis « 📄 Bons de réception ».');
@@ -2822,12 +2950,12 @@ function renderReceptions() {
     <thead><tr><th style="width:26px"></th><th>N° bon de réception</th><th>Date</th><th>Fournisseur</th><th>Commande</th><th>BL fournisseur</th><th>Créé</th><th style="text-align:right">Lignes</th><th style="text-align:right">Montant</th><th class="no-print"></th></tr></thead>
     <tbody>${recs.map(r=>{
       const nl = (r.lignes||[]).length;
-      let h = `<tr style="cursor:pointer" onclick="toggleReception('${r.id}')">
+      let h = `<tr id="recep-row-${r.id}" style="cursor:pointer" onclick="toggleReception('${r.id}')">
         <td><span class="chevron${r.open?' open':''}">▶</span></td>
         <td class="num-cde">${esc(recepNumero(r))}</td>
         <td><span class="dp dp-blue">${fmtDate(r.blDate||r.date)}</span></td>
         <td style="font-weight:600">${esc(r.fournNom||'—')}</td>
-        <td style="color:var(--text2)">${esc(r.cdeNum||'—')}</td>
+        <td style="color:var(--text2)" onclick="event.stopPropagation()">${r.cdeNum?`<a href="#" onclick="ouvrirCdeDepuisBR('${r.id}');return false" title="Ouvrir la commande dans l'onglet « Commandes fournisseur »" style="color:var(--blue);font-weight:600;font-family:'DM Mono',monospace">${esc(r.cdeNum)} ↗</a>`:'—'}</td>
         <td style="color:var(--text2)">${esc(r.blFourn||'—')}</td>
         <td style="color:var(--text3);font-size:11px;white-space:nowrap">${esc(r.creePar||'')}${r.creePar&&r.created_at?' · ':''}${r.created_at?esc(fmtHeureFR(r.created_at)):''}</td>
         <td style="text-align:right">${nl}</td>
@@ -2835,6 +2963,7 @@ function renderReceptions() {
         <td class="no-print" style="text-align:right" onclick="event.stopPropagation()"><button class="btn btn-sm" onclick="openPrintBL('${r.id}')">🖨 Bon de réception</button></td>
       </tr>`;
       if (r.open) h += `<tr><td></td><td colspan="9" style="background:var(--bg2,#faf9f6);padding:8px 12px">
+        ${r.cdeNum?`<div class="no-print" style="font-size:12px;margin-bottom:6px"><span style="font-size:10px;color:var(--text3);font-weight:600;text-transform:uppercase;margin-right:6px">Commande</span><a href="#" onclick="ouvrirCdeDepuisBR('${r.id}');return false" style="display:inline-flex;gap:5px;border:1px solid var(--border);border-radius:6px;padding:2px 8px;text-decoration:none;color:var(--blue);background:var(--bg)"><b style="font-family:'DM Mono',monospace">${esc(r.cdeNum)}</b><span style="color:var(--text3)">${esc(r.fournNom||'')}</span></a></div>`:''}
         <table class="lignes-table" style="width:100%">
           <thead><tr><th>Désignation</th><th style="text-align:right">Qté reçue</th><th>Emplacement(s)</th><th style="text-align:right">PU</th><th style="text-align:right">Montant</th></tr></thead>
           <tbody>${(r.lignes||[]).map(l=>`<tr>
@@ -3640,7 +3769,7 @@ function colonnesAchats() {
 }
 function numNumeroInterne(num) { return String(num||'').trim().toUpperCase(); }
 function numerosInternes() { const set = new Set(); state.commandes.forEach(c=>{ if ((c.lignes||[]).length) set.add(numNumeroInterne(c.num)); }); return set; }
-function ligneAchatsOuverte(statut) { const t = cfNorm(statut); if (!t) return false; if (/recu|livre|annul|solde|termin|refus|litige/.test(t)) return false; return /command|attente|cours|partiel|envoy|valid|pass/.test(t); }
+function ligneAchatsOuverte(statut) { const t = cfNorm(statut); if (!t) return false; if (/recu|receptionn|livre|annul|solde|termin|refus|litige/.test(t)) return false; return /command|attente|cours|partiel|envoy|valid|pass/.test(t); }
 
 // Index des quantités déjà commandées, par désignation normalisée : [{date|null, qte, ref, source}]
 function indexCommandesOuvertes(today) {
