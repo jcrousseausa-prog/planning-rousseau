@@ -365,7 +365,6 @@ body.ro .toolbar .btn-primary,body.ro .btn-red,body.ro button[onclick^="openEdit
     <select class="btn" id="cf-fil-chantier" onchange="cfPage=1;renderCdesFournisseur()"><option value="">Tous chantiers</option></select>
     <select class="btn" id="cf-fil-fourn" onchange="cfPage=1;renderCdesFournisseur()"><option value="">Tous fournisseurs</option></select>
     <button class="btn" onclick="loadCdesFournisseur(true)">↻ Actualiser</button>
-    <button class="btn btn-primary" id="btn-new-cde-test" style="display:none" onclick="openNewCde()">+ Nouvelle commande (test)</button>
   </div>
   <div class="metrics" id="cf-metrics" style="margin-bottom:12px"></div>
   <p class="cf-note" id="cf-note"></p>
@@ -374,30 +373,6 @@ body.ro .toolbar .btn-primary,body.ro .btn-red,body.ro button[onclick^="openEdit
   </div></div>
   <div style="text-align:center;margin-top:10px" id="cf-more"></div>
 
-  <!-- Commandes de test : visibles uniquement pour les identifiants de TEST_USERS -->
-  <div id="cde-test-zone" style="display:none">
-    <div class="test-banner">🧪 <strong>Mode test</strong> — commandes saisies dans cette page, visibles uniquement par <span id="test-users-txt"></span>. Elles n'alimentent pas le tableau ACHATS.</div>
-    <div class="toolbar no-print">
-      <div class="search-wrap">
-        <span class="search-icon">🔍</span>
-        <input type="text" id="cde-search" placeholder="Rechercher commande, fournisseur…" oninput="renderCdes()"/>
-      </div>
-      <select class="btn" id="cde-fil-statut" onchange="renderCdes()">
-        <option value="">Tous statuts</option>
-        <option value="Brouillon">Brouillon</option>
-        <option value="Validée">Validée</option>
-        <option value="Envoyée">Envoyée</option>
-        <option value="Réception partielle">Réception partielle</option>
-        <option value="Reçue">Reçue</option>
-        <option value="Litige">Litige</option>
-      </select>
-      <select class="btn" id="cde-fil-chantier" onchange="renderCdes()">
-        <option value="">Tous chantiers</option>
-      </select>
-    </div>
-    <div class="metrics" id="cde-metrics" style="margin-bottom:12px"></div>
-    <div id="cde-list"></div>
-  </div>
 </div>
 <!-- ══ FOURNISSEURS ══ -->
 <div class="screen" id="screen-fourns">
@@ -1192,11 +1167,6 @@ async function init() {
   const niv = niveauAchats(_user);
   if (niv==='none') { afficherGate('Accès non autorisé', 'Votre profil n\'a pas accès aux achats. Contactez un administrateur.'); return; }
   if (niv==='read') document.body.classList.add('ro');
-  if (estTest()) {
-    document.getElementById('btn-new-cde-test').style.display = '';
-    document.getElementById('cde-test-zone').style.display = 'block';
-    document.getElementById('test-users-txt').textContent = TEST_USERS.join(', ');
-  }
   setSyncPill('saving','Chargement...');
   await Promise.all([loadChantiers(), loadData(), loadCdesFournisseur(), loadFournisseursSource()]);
   composerFournisseurs();
@@ -1457,6 +1427,14 @@ function cfCellule(col, v) {
   const long = /designation|commentaire|titre|tache|zone/.test(n) || String(v).length>40;
   return `<td${long?' class="txt"':''}>${esc(v)}</td>`;
 }
+// Cellule « BR » d'une ligne du tableau ACHATS : un lien par bon de réception de cette commande
+function cfCelluleBR(num) {
+  const n = normNumBC(num);
+  if (!n || !/^BC/.test(n)) return '<td></td>';
+  const brs = receptionsDeCde({ id: 'bc-'+n, num: n });
+  if (!brs.length) return '<td></td>';
+  return '<td style="white-space:nowrap">' + brs.map(r=>`<a href="#" onclick="ouvrirBR('${r.id}');return false" title="Ouvrir le bon de réception du ${fmtDate(r.blDate||r.date)}" style="color:var(--blue);font-weight:600;font-family:'DM Mono',monospace;margin-right:6px">${esc(recepNumero(r))}</a>`).join('') + '</td>';
+}
 function cfRemplirFiltre(id, colonne, libelleTous) {
   const el = document.getElementById(id); if (!el) return;
   const sel = el.value;
@@ -1509,12 +1487,12 @@ function renderCdesFournisseur() {
     + (cFact ? `<div class="metric"><div class="metric-k">Total ${esc(cFact)}</div><div class="metric-v">${fmtEuro(somme(cFact))}</div></div>` : '');
   document.getElementById('cf-note').textContent = `Tableau ACHATS (Google Sheet) — lecture seule${cf.maj?' · mis à jour le '+cf.maj:''}. Pour modifier une commande, éditer le tableau ACHATS puis cliquer sur « Actualiser ».`;
   // En-têtes triables
-  thead.innerHTML = '<tr>' + cf.colonnes.map(c=>`<th data-col="${esc(c)}">${esc(c)}<span class="tri-icone${cfTri.col===c?' actif':''}">${cfTri.col===c?(cfTri.sens===1?'▲':'▼'):'⇅'}</span></th>`).join('') + '</tr>';
+  thead.innerHTML = '<tr><th title="Bons de réception de cette commande — clic = ouvrir le bon">BR</th>' + cf.colonnes.map(c=>`<th data-col="${esc(c)}">${esc(c)}<span class="tri-icone${cfTri.col===c?' actif':''}">${cfTri.col===c?(cfTri.sens===1?'▲':'▼'):'⇅'}</span></th>`).join('') + '</tr>';
   thead.querySelectorAll('th').forEach(th=>th.addEventListener('click',()=>trierCdesFournisseurPar(th.dataset.col)));
   const visibles = rows.slice(0, cfPage*CF_PAR_PAGE);
   tbody.innerHTML = visibles.length
-    ? visibles.map(l=>'<tr>'+cf.colonnes.map(c=>cfCellule(c,l[c])).join('')+'</tr>').join('')
-    : `<tr><td colspan="${Math.max(cf.colonnes.length,1)}" style="padding:2rem;text-align:center;color:var(--text3)">Aucune commande ne correspond.</td></tr>`;
+    ? visibles.map(l=>'<tr>'+cfCelluleBR(l[cf.colonnes[0]])+cf.colonnes.map(c=>cfCellule(c,l[c])).join('')+'</tr>').join('')
+    : `<tr><td colspan="${Math.max(cf.colonnes.length+1,1)}" style="padding:2rem;text-align:center;color:var(--text3)">Aucune commande ne correspond.</td></tr>`;
   document.getElementById('cf-more').innerHTML = rows.length>visibles.length
     ? `<button class="btn" onclick="cfAfficherPlus()">Afficher plus (${rows.length-visibles.length} lignes restantes)</button>` : '';
 }
@@ -1771,7 +1749,8 @@ function getLignes() {
 }
 // ═══ COMMANDES (TEST) — CRUD ═════════════════════════════════════════════
 // La saisie de commandes dans cette page est réservée au mode test (TEST_USERS) : les vraies commandes viennent du tableau ACHATS.
-function openNewCde() {
+function openNewCde() { return;   // mode test retiré
+
   if (!estTest()) { alert('La création de commandes dans cette page est désactivée : les commandes proviennent du tableau ACHATS.'); return; }
   _ctx = {type:'new'};
   _nbLignes = 0;
@@ -1906,6 +1885,7 @@ function renderMetrics() {
   const attente = state.commandes.filter(c=>c.statut==='Envoyée'||c.statut==='Réception partielle').length;
   const brouillon = state.commandes.filter(c=>c.statut==='Brouillon').length;
   const montant = state.commandes.reduce((s,c)=>s+(c.montant||0),0);
+  if (!document.getElementById('cde-metrics')) return;   // mode test retiré
   document.getElementById('cde-metrics').innerHTML = `
     <div class="metric"><div class="metric-k">Commandes</div><div class="metric-v">${nb}</div></div>
     <div class="metric"><div class="metric-k">Montant engagé</div><div class="metric-v">${Math.round(montant/1000)}k€</div></div>
@@ -1921,6 +1901,7 @@ const STATUS_DOTS = {
   'Réception partielle':'var(--orange)','Reçue':'var(--green)','Litige':'var(--red)'
 };
 function renderCdes() {
+  if (!document.getElementById('cde-list')) return;     // mode test retiré : plus de liste de commandes saisies dans la page
   const q = (document.getElementById('cde-search')?.value||'').toLowerCase();
   const filStatut = document.getElementById('cde-fil-statut')?.value||'';
   const filChantier = document.getElementById('cde-fil-chantier')?.value||'';
@@ -2031,23 +2012,12 @@ function _afficherReceptions(cibles, recherche) {
 // ── Lien BR → commande : ouvre l'onglet « Commandes fournisseur » filtré sur le n° de commande (tableau ACHATS + commande de test dépliée si elle existe) ──
 function ouvrirCdeDepuisBR(recId) {
   const r = state.receptions.find(x=>x.id===recId); if (!r) return;
-  const num = String(r.cdeNum||'').trim(), nn = normNumBC(num);
+  const num = String(r.cdeNum||'').trim();
   ['cf-fil-statut','cf-fil-chantier','cf-fil-fourn'].forEach(id=>{ const e=document.getElementById(id); if (e) e.value=''; });
   const q = document.getElementById('cf-search'); if (q) q.value = num;
   try { cfPage = 1; renderCdesFournisseur(); } catch(e) { console.warn(e); }
-  const cde = state.commandes.find(c=>c.id===r.cdeId) || (nn && state.commandes.find(c=>normNumBC(c.num)===nn));
-  const zoneTest = document.getElementById('cde-test-zone');
-  const testVisible = zoneTest && zoneTest.style.display !== 'none';
-  if (cde && testVisible) {
-    ['cde-fil-statut','cde-fil-chantier'].forEach(id=>{ const e=document.getElementById(id); if (e) e.value=''; });
-    const qt = document.getElementById('cde-search'); if (qt) qt.value = cde.num || '';
-    cde.open = true; renderCdes();
-  }
   allerEcran('cdes');
-  setTimeout(()=>{
-    const cible = (cde && testVisible) ? document.getElementById('cde-card-'+cde.id) : document.getElementById('cf-tbody');
-    if (cible) cible.scrollIntoView({block: (cde && testVisible) ? 'center' : 'start'});
-  }, 150);
+  setTimeout(()=>{ const t = document.getElementById('cf-tbody'); if (t) t.scrollIntoView({block:'start'}); }, 150);
 }
 function ouvrirBR(id) {
   const r = state.receptions.find(x=>x.id===id); if (!r) return;
