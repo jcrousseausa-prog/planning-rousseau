@@ -2672,21 +2672,50 @@ function _lignesAchatsDeCde(cde) {
   });
   return out;
 }
+// Emplacement(s) de stockage d'une ligne de commande, d'après ses bons de réception (« Rack A > Niveau 2 + Zone B »)
+function _emplacementsLigne(cde, ligne) {
+  const libs = [];
+  receptionsDeCde(cde).forEach(r=>(r.lignes||[]).forEach(rl=>{
+    if (rl.cdeLigneId !== ligne.id) return;
+    (rl.repartition||[]).forEach(rp=>{ if (rp.emplacementId && (Number(rp.quantite)||0) > 0) { const t = libelleEmplacement(rp.emplacementId); if (t && !libs.includes(t)) libs.push(t); } });
+  }));
+  return libs.join(' + ');
+}
+// L'emplacement n'est écrit que si la cellule est vide, ou si elle ne contient que des emplacements déjà repris (ex. 2e réception ailleurs) :
+// une saisie faite à la main dans le tableau n'est jamais écrasée (même règle côté serveur).
+function _emplacementAEcrire(actuel, voulu) {
+  const a = String(actuel||'').trim(), v = String(voulu||'').trim();
+  if (!v || cfNorm(a) === cfNorm(v)) return false;
+  if (!a) return true;
+  const parts = v.split(' + ').map(cfNorm);
+  return a.split(' + ').every(x=>parts.includes(cfNorm(x)));
+}
 let _majAchatsEnCours = false, _majAchatsAbsente = false;
 async function majStatutsAchats(nums) {
   if (_majAchatsEnCours || _majAchatsAbsente) return;
   const cf = state.cf; if (!cf || !cf.lignes.length) return;
   const C = colonnesAchats(); if (!C.st) return;
+  const cEmpl = cfCol('emplacement');
   const voulus = nums ? new Set(nums.map(normNumBC)) : null;
   const envois = [];
   state.commandes.forEach(cde=>{
     if (!cde.num || (voulus && !voulus.has(normNumBC(cde.num)))) return;
     const lignes = [];
     _lignesAchatsDeCde(cde).forEach(({ligne,row,rang})=>{
-      const st = _statutVoulu(ligne); if (!st) return;
-      const actuel = _rangStatutAchats(row[C.st]);
-      if (actuel < 0 || actuel >= (st==='PARTIEL'?2:3)) return;      // déjà à jour, ou statut à ne pas toucher
-      lignes.push({ rang, designation: String(row[C.des]||ligne.desc||''), statut: st });
+      const o = { rang, designation: String(row[C.des]||ligne.desc||'') };
+      const st = _statutVoulu(ligne);
+      if (st) {
+        const actuel = _rangStatutAchats(row[C.st]);
+        if (actuel >= 0 && actuel < (st==='PARTIEL'?2:3)) o.statut = st;      // sinon déjà à jour, ou statut à ne pas toucher
+      }
+      if (cEmpl) { const em = _emplacementsLigne(cde, ligne); if (_emplacementAEcrire(row[cEmpl], em)) o.emplacement = em; }
+      if (o.emplacement && !o.statut) {
+        // emplacement seul : statut laissé tel quel (garderStatut). Le statut envoyé est choisi pour qu'un ancien Apps Script ne change rien non plus.
+        const actuel = _rangStatutAchats(row[C.st]);
+        if (actuel === 0 || actuel === 1) delete o.emplacement;          // cas impossible en pratique (réception sans statut à monter) : on attend
+        else { o.statut = actuel === 2 ? 'PARTIEL' : 'RECEPTIONNE'; o.garderStatut = true; }
+      }
+      if (o.statut || o.emplacement) lignes.push(o);
     });
     if (lignes.length) envois.push({ num: normNumBC(cde.num), lignes });
   });
@@ -2702,7 +2731,7 @@ async function majStatutsAchats(nums) {
       return;
     }
     if (r.modifiees > 0) {
-      toast('📋 Tableau ACHATS : ' + r.modifiees + ' ligne(s) passée(s) en PARTIEL / RÉCEPTIONNÉ');
+      toast('📋 Tableau ACHATS mis à jour : ' + r.modifiees + ' ligne(s) (statut / emplacement)');
       await loadCdesFournisseur(); renderCdesFournisseur(); renderRecapCommandes();
     }
     if (r.introuvables && r.introuvables.length) console.warn('majStatutAchats — lignes non trouvées dans ACHATS :', r.introuvables);
