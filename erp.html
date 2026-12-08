@@ -9135,7 +9135,12 @@ function renderPlanningGlobal(){
       // - statut ERP 'livre' ou 'termine', OU avancement 100% sur tous les articles
       const toutesTerminees = arts.length > 0 && arts.every(a => a.avancement >= 100);
       const statutTermine = tr.statut_erp === 'livre' || tr.statut_erp === 'termine';
-      if(toutesTerminees || statutTermine) return;
+      // + toutes les phases de la tranche déclarées Terminé / Livré (Tableau de pilotage)
+      const phasesTerminees = phs.length > 0 && phs.every(p => p.statut === 'termine' || p.statut === 'livre');
+      // + tous ses OF du Planning Production cochés terminés (même règle que « Suivi des tranches »)
+      const ofsTr = (state.suivi_prod||[]).filter(o => (o.erp_tranche_id && o.erp_tranche_id===tr.id) || String(o.tranche||'').trim().toLowerCase()===String(tr.nom||'').trim().toLowerCase());
+      const ofsTermines = ofsTr.length > 0 && ofsTr.every(o => o.statut==='termine' || o.statut==='produit');
+      if(toutesTerminees || statutTermine || phasesTerminees || ofsTermines) return;
 
       rows.push({ch, tr, dateDebutBE, dateDebutProd, dateCTVX, statutCTVX, joursRestants, av, nbArts:arts.length, dateDebut, ateliersPlanifies});
     });
