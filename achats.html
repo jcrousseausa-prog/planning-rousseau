@@ -419,24 +419,28 @@ body.ro .toolbar .btn-primary,body.ro .btn-red,body.ro button[onclick^="openEdit
   <div class="metrics" id="recep-metrics" style="margin-bottom:12px"></div>
   <div id="recep-list"></div>
 
-  <div style="font-size:11px;font-weight:600;color:var(--text2);text-transform:uppercase;letter-spacing:.05em;margin:4px 0 8px">Prévisionnel de réception</div>
+  <div style="font-size:11px;font-weight:600;color:var(--text2);text-transform:uppercase;letter-spacing:.05em;margin:4px 0 8px">Prévisionnel de réception <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--text3)">— fichier « Planning Livraison » + tableau ACHATS (lignes « ATELIER », date DISPO) — lecture seule</span></div>
   <div class="toolbar no-print" style="margin-bottom:10px">
     <select class="btn" id="prev-periode" onchange="onPrevPeriodeChange()">
       <option value="semaine">Cette semaine</option>
       <option value="semaine_prochaine">Semaine prochaine</option>
+      <option value="15j">15 prochains jours</option>
       <option value="mois">Ce mois-ci</option>
-      <option value="retard">En retard</option>
+      <option value="avenir">Toutes les livraisons à venir</option>
+      <option value="passees">30 derniers jours</option>
       <option value="personnalise">Période personnalisée…</option>
     </select>
     <input type="date" id="prev-debut" class="btn" style="display:none" onchange="renderPrevisionnel()"/>
     <input type="date" id="prev-fin" class="btn" style="display:none" onchange="renderPrevisionnel()"/>
+    <input type="text" id="prev-search" class="btn" placeholder="Chantier, fournisseur, commentaire…" style="min-width:220px" oninput="renderPrevisionnel()"/>
+    <button class="btn" onclick="loadCdesFournisseur(false).then(()=>loadPlanningLivraison(true))" title="Relit le Planning Livraison et le tableau ACHATS">↻ Recharger</button>
+    <span id="prev-maj" style="font-size:11px;color:var(--text3)"></span>
   </div>
   <div class="metrics" id="prev-metrics" style="margin-bottom:12px"></div>
   <div class="table-wrap" style="margin-bottom:24px">
     <table class="stock-table">
       <thead><tr>
-        <th>Article</th><th style="text-align:right">Qté restante</th><th>Unité</th>
-        <th>Commande</th><th>Fournisseur</th><th>Chantier</th><th>Livraison prévue</th>
+        <th style="width:130px">Date de livraison</th><th style="width:170px">Chantier</th><th style="width:160px">Fournisseur</th><th>Commentaires</th><th style="width:150px">Source</th>
       </tr></thead>
       <tbody id="prev-tbody"></tbody>
     </table>
@@ -1138,6 +1142,7 @@ function lireSession(){
 function estTest(){ return !!_user && TEST_USERS.indexOf(String(_user.login||'').toLowerCase())>=0; }
 // ═══ STATE ════════════════════════════════════════════════════════════════
 let state = {
+  planningLiv: { lignes: [], maj: '', erreur: '', charge: false },   // fichier « Planning Livraison » (A date, B chantier, C fournisseur, D commentaires)
   commandes: [],
   fournisseurs: [],          // liste utilisée par les formulaires : l'onglet FOURNISSEUR du tableau ACHATS (à défaut, anciennes fiches de l'ERP)
   fournisseursInternes: [],  // anciennes fiches saisies dans l'ERP (conservées telles quelles à l'enregistrement)
@@ -1170,7 +1175,8 @@ async function init() {
   setSyncPill('saving','Chargement...');
   await Promise.all([loadChantiers(), loadData(), loadCdesFournisseur(), loadFournisseursSource()]);
   composerFournisseurs();
-  setTimeout(()=>{ try { majStatutsAchats(null); } catch(e) { console.warn(e); } }, 1500);   // rattrapage : statuts ACHATS des commandes déjà réceptionnées
+  setTimeout(()=>{ try { majStatutsAchats(null); } catch(e) { console.warn(e); } }, 1500);
+  loadPlanningLivraison(false);   // rattrapage : statuts ACHATS des commandes déjà réceptionnées
   populateFournSelects();
   populateChantierSelects();
   renderCdesFournisseur();
@@ -1405,6 +1411,7 @@ async function loadCdesFournisseur(manuel) {
     }
   } catch(e) { state.cf.erreur = 'Serveur inaccessible'; }
   if (manuel) { cfPage = 1; renderCdesFournisseur(); }
+  try { renderPrevisionnel(); } catch(e) {}
 }
 function cfEstDate(v) { return /^\d{4}-\d{2}-\d{2}$/.test(String(v)); }
 function cfBadgeStatut(v) {
@@ -3024,61 +3031,92 @@ function calculerPeriode_(preset) {
     const fin = new Date(auj.getFullYear(), auj.getMonth()+1, 0);
     return [iso(debut), iso(fin)];
   }
+  if (preset==='15j') { const f = new Date(auj); f.setDate(f.getDate()+14); return [iso(auj), iso(f)]; }
+  if (preset==='avenir') return [iso(auj), ''];
+  if (preset==='passees') { const d = new Date(auj); d.setDate(d.getDate()-30); const h = new Date(auj); h.setDate(h.getDate()-1); return [iso(d), iso(h)]; }
   if (preset==='retard') {
     const hier = new Date(auj); hier.setDate(hier.getDate()-1);
     return ['', iso(hier)];
   }
   return ['','']; // personnalisé, lu ailleurs
 }
+// ═══ PRÉVISIONNEL DE RÉCEPTION = fichier « Planning Livraison » (lecture seule, colonnes A à D) ═══
+function voirLigneAchats(num) {
+  ['cf-fil-statut','cf-fil-chantier','cf-fil-fourn'].forEach(id=>{ const e=document.getElementById(id); if (e) e.value=''; });
+  const q = document.getElementById('cf-search'); if (q) q.value = num;
+  try { cfPage = 1; renderCdesFournisseur(); } catch(e) {}
+  allerEcran('cdes');
+}
+async function loadPlanningLivraison(manuel) {
+  if (manuel) toast('Lecture du Planning Livraison…');
+  try {
+    const res = await fetch(APPS_SCRIPT_URL, {method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({action:'getPlanningLivraison'})});
+    const r = await res.json();
+    if (r && r.ok) state.planningLiv = { lignes: r.lignes||[], maj: r.maj||'', erreur: '', charge: true };
+    else state.planningLiv = Object.assign({}, state.planningLiv, { erreur: (r && r.error) || 'Lecture impossible', charge: true });
+  } catch(e) { state.planningLiv = Object.assign({}, state.planningLiv, { erreur: 'Serveur inaccessible', charge: true }); }
+  renderPrevisionnel();
+  if (manuel && !state.planningLiv.erreur) toast('Planning Livraison : ' + state.planningLiv.lignes.length + ' ligne(s)');
+}
 function renderPrevisionnel() {
   const elPeriode = document.getElementById('prev-periode');
-  if (!elPeriode) return;
+  const tbody = document.getElementById('prev-tbody');
+  if (!elPeriode || !tbody) return;
+  const P = state.planningLiv || { lignes: [] };
   const preset = elPeriode.value||'semaine';
   const [debut, fin] = preset==='personnalise'
     ? [document.getElementById('prev-debut')?.value||'', document.getElementById('prev-fin')?.value||'']
     : calculerPeriode_(preset);
-  const aujourdHuiISO = new Date().toISOString().slice(0,10);
-  const cdes = state.commandes.filter(c=>{
-    if (!['Validée','Envoyée','Réception partielle'].includes(c.statut)) return false;
-    if (!c.dliv) return false; // pas de date de livraison prévue : impossible à situer dans le temps
-    if (debut && c.dliv < debut) return false;
-    if (fin && c.dliv > fin) return false;
-    return true;
-  });
-
-  // Charge de réception au niveau article : chaque ligne encore à recevoir,
-  // avec sa commande et son fournisseur — plus parlant qu'un total par commande.
-  const lignesPrev = [];
-  cdes.forEach(cde=>{
-    (cde.lignes||[]).forEach(l=>{
-      const reliquat = (l.qte||0) - (l.recue||0);
-      if (reliquat > 0.0001) lignesPrev.push({ cde, l, reliquat });
+  const q = cfNorm(document.getElementById('prev-search')?.value||'');
+  const auj = isoLocal(new Date());
+  // 1) fichier « Planning Livraison »
+  const toutes = P.lignes.map(l=>Object.assign({source:'planning'}, l));
+  // 2) tableau ACHATS : lignes dont RECUP/LIV = ATELIER, date = colonne DISPO
+  const cf = state.cf || {colonnes:[], lignes:[]};
+  if (cf.lignes && cf.lignes.length) {
+    const cDispo = cfCol('dispo'), cCh = cfCol('chantier'), cFo = cfCol('fournisseur'), cCom = cfCol('commentaire'),
+          cRec = cfCol('recup/liv','recup'), cSt = cfCol('statut'), cDes = cfCol('designation'), cId = cf.colonnes[0];
+    if (cDispo && cRec) cf.lignes.forEach(r=>{
+      if (cfNorm(r[cRec]) !== 'atelier') return;
+      const d = String(r[cDispo]||'');
+      toutes.push({source:'achats', date: /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : '', chantier: String(r[cCh]||''), fournisseur: String(r[cFo]||''),
+        commentaires: String(r[cCom]||''), num: String(r[cId]||''), statut: cSt ? String(r[cSt]||'') : '', designation: cDes ? String(r[cDes]||'') : ''});
     });
-  });
-  lignesPrev.sort((a,b)=>(a.cde.dliv||'').localeCompare(b.cde.dliv||'') || a.l.desc.localeCompare(b.l.desc));
-
-  const nbCommandes = new Set(lignesPrev.map(x=>x.cde.id)).size;
-  const montantTotal = lignesPrev.reduce((s,x)=>s+x.reliquat*(x.l.pu||0),0);
-  document.getElementById('prev-metrics').innerHTML = `
-    <div class="metric"><div class="metric-k">Commandes attendues</div><div class="metric-v">${nbCommandes}</div></div>
-    <div class="metric"><div class="metric-k">Articles à recevoir</div><div class="metric-v">${lignesPrev.length}</div></div>
-    <div class="metric"><div class="metric-k">Montant restant estimé</div><div class="metric-v">${fmtEuro(montantTotal)}</div></div>`;
-
-  const tbody = document.getElementById('prev-tbody');
-  if (!lignesPrev.length) {
-    tbody.innerHTML = `<tr><td colspan="7" style="padding:2rem;text-align:center;color:var(--text3)">Aucun article attendu sur cette période.</td></tr>`;
-    return;
   }
-  tbody.innerHTML = lignesPrev.map(({cde,l,reliquat})=>{
-    const enRetard = cde.dliv && cde.dliv < aujourdHuiISO;
-    return `<tr>
-      <td style="font-weight:500">${esc(l.desc)}</td>
-      <td class="r">${fmtQte(reliquat)}</td>
-      <td>${esc(l.unite||'')}</td>
-      <td style="font-weight:600">${esc(cde.num)}</td>
-      <td>${esc(cde.fourn_nom||'—')}</td>
-      <td>${esc(cde.chantier_nom||'—')}</td>
-      <td style="${enRetard?'color:var(--red);font-weight:600':''}">${fmtDate(cde.dliv)}</td>
+  const lignes = toutes.filter(l=>{
+    if (!l.date) return false;
+    if (debut && l.date < debut) return false;
+    if (fin && l.date > fin) return false;
+    if (q && !cfNorm([l.chantier,l.fournisseur,l.commentaires,l.num,l.designation].join(' ')).includes(q)) return false;
+    return true;
+  }).sort((a,b)=>a.date.localeCompare(b.date) || String(a.chantier).localeCompare(String(b.chantier)));
+  const majEl = document.getElementById('prev-maj');
+  if (majEl) majEl.textContent = P.erreur ? '' : (P.maj ? 'lu le ' + P.maj.replace(/^(\d{4})-(\d{2})-(\d{2})/, '$3/$2/$1') : '');
+  const nbJours = new Set(lignes.map(l=>l.date)).size;
+  const nbFourn = new Set(lignes.map(l=>cfNorm(l.fournisseur)).filter(Boolean)).size;
+  const nbAuj = lignes.filter(l=>l.date===auj).length;
+  document.getElementById('prev-metrics').innerHTML = `
+    <div class="metric"><div class="metric-k">Livraisons prévues</div><div class="metric-v">${lignes.length}</div></div>
+    <div class="metric"><div class="metric-k">Aujourd'hui</div><div class="metric-v">${nbAuj}</div></div>
+    <div class="metric"><div class="metric-k">Jours de livraison</div><div class="metric-v">${nbJours}</div></div>
+    <div class="metric"><div class="metric-k">Fournisseurs</div><div class="metric-v">${nbFourn}</div></div>`;
+  const bandeau = P.erreur ? `<tr><td colspan="5" style="padding:.8rem;text-align:center;color:var(--red)">⚠ Planning Livraison : ${esc(P.erreur)}</td></tr>`
+                 : (!P.charge ? `<tr><td colspan="5" style="padding:.8rem;text-align:center;color:var(--text3)">Chargement du Planning Livraison…</td></tr>` : '');
+  if (!lignes.length) { tbody.innerHTML = bandeau + `<tr><td colspan="5" style="padding:2rem;text-align:center;color:var(--text3)">Aucune livraison prévue sur cette période.</td></tr>`; return; }
+  const joursFR = ['dim.','lun.','mar.','mer.','jeu.','ven.','sam.'];
+  let precedente = '';
+  tbody.innerHTML = bandeau + lignes.map(l=>{
+    const d = new Date(l.date+'T12:00:00');
+    const nouveauJour = l.date !== precedente; precedente = l.date;
+    const style = l.date===auj ? 'background:#FFF8D6;' : '';
+    return `<tr style="${style}${nouveauJour?'border-top:2px solid var(--border);':''}">
+      <td style="font-weight:600;white-space:nowrap">${nouveauJour ? joursFR[d.getDay()] + ' ' + fmtDate(l.date) : ''}</td>
+      <td style="font-weight:500">${esc(l.chantier||'—')}</td>
+      <td>${esc(l.fournisseur||'—')}</td>
+      <td style="white-space:pre-line">${esc(l.commentaires||'')}${l.source==='achats' && l.designation ? `<div style="font-size:11px;color:var(--text3)">${esc(l.designation)}</div>` : ''}</td>
+      <td style="white-space:nowrap;font-size:11px">${l.source==='achats'
+        ? `<a href="#" onclick="voirLigneAchats('${esc(l.num).replace(/'/g,'')}');return false" title="Voir la commande dans le tableau ACHATS" style="color:var(--blue);font-weight:600;font-family:'DM Mono',monospace">${esc(l.num)}</a> ${cfBadgeStatut(l.statut)}`
+        : '<span style="color:var(--text3)">Planning Livraison</span>'}</td>
     </tr>`;
   }).join('');
 }
