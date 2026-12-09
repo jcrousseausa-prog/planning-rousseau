@@ -535,7 +535,7 @@ body.ro .toolbar .btn-primary,body.ro .btn-red,body.ro button[onclick^="openEdit
     </div>
   </div>
   <div id="pv-bloc-recep">
-  <p class="reap-note" style="margin-top:0">Livraisons attendues : fichier <b>« Planning Livraison »</b> + tableau <b>ACHATS</b> (lignes « ATELIER », date DISPO) — lecture seule. Une ligne du Planning Livraison est considérée <b>réceptionnée</b> quand les caristes ont rempli le contrôle visuel ou quantitatif ; une ligne ACHATS quand son statut est RÉCEPTIONNÉ.</p>
+  <p class="reap-note" style="margin-top:0">Livraisons attendues : fichier <b>« Planning Livraison »</b> + tableau <b>ACHATS</b> (lignes « ATELIER », date DISPO) — lecture seule. Une ligne ACHATS est <b>réceptionnée</b> quand son statut est RÉCEPTIONNÉ. Pour le Planning Livraison, l'arrivée n'est pas encore suivie (colonnes E / F des caristes vides) : ses lignes ne sont jamais comptées « en retard » — elles le seront automatiquement dès que les caristes rempliront le contrôle visuel ou quantitatif.</p>
   <div class="toolbar no-print" style="margin-bottom:10px">
     <select class="btn" id="prev-periode" onchange="onPrevPeriodeChange()">
       <option value="semaine">Cette semaine</option>
@@ -3108,7 +3108,11 @@ function renderPrevisionnel() {
     });
   }
   const masquerRecus = document.getElementById('prev-masquer-recus')?.checked !== false;
-  const enRetard = l => l.date && l.date < auj && !l.recu;
+  // Planning Livraison : les contrôles caristes (colonnes E / F) ne sont suivis qu'à partir de la 1re livraison contrôlée.
+  // Avant (ou tant qu'aucune n'est remplie), on ne sait pas si la livraison est arrivée : jamais comptée « en retard ».
+  const debutSuiviPlanning = P.lignes.filter(l=>l.recu && l.date).map(l=>l.date).sort()[0] || '';
+  const suivie = l => l.source!=='planning' || (debutSuiviPlanning && l.date >= debutSuiviPlanning);
+  const enRetard = l => l.date && l.date < auj && !l.recu && suivie(l);
   const nbRetard = toutes.filter(enRetard).length;
   const lignes = toutes.filter(l=>{
     if (!l.date) return false;
