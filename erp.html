@@ -2917,7 +2917,7 @@ const FAMILLES_NAV = {
   equipes:           ['heures']
 };
 // Écran → famille de menu (le planning global est une vue du Suivi production ; « retours » est dans l'en-tête, hors famille)
-const FAMILLE_DE = {dashboard:'pilotage',planning:'pilotage',renseignement:'pilotage','suivi-prod':'production','planning-global':'production',qualite:'production',aleas:'production',stock:'achats_logistique',bl:'achats_logistique',achats:'achats_logistique','ach-stock':'achats_logistique','ach-cdes':'achats_logistique','ach-fourns':'achats_logistique','ach-receptions':'achats_logistique','ach-sorties':'achats_logistique','ach-articles':'achats_logistique','ach-previsionnel':'achats_logistique','ach-reappro':'achats_logistique',heures:'equipes'};
+const FAMILLE_DE = {dashboard:'pilotage',planning:'pilotage',renseignement:'pilotage','suivi-prod':'production','planning-global':'production',qualite:'production',aleas:'production',stock:'achats_logistique',bl:'achats_logistique',achats:'achats_logistique','ach-stock':'achats_logistique','ach-cdes':'achats_logistique','ach-fourns':'achats_logistique','ach-receptions':'achats_logistique','ach-sorties':'achats_logistique','ach-articles':'achats_logistique','ach-previsionnel':'achats_logistique','ach-reappro':'achats_logistique','ach-livraisons':'achats_logistique',heures:'equipes'};
 const _derniereDeFamille = {};
 
 let _currentUser = null;   // { login, nom, profil, droits:{} }
@@ -3041,7 +3041,7 @@ function majNavFamille(id){
   const visibles = fam ? FAMILLES_NAV[fam].filter(o=>(dr[o]||'none')!=='none') : [];
   document.querySelectorAll('#sub-tabs [data-fam]').forEach(t=>t.classList.toggle('fam-masque', t.dataset.fam!==fam));
   const sub=document.getElementById('sub-tabs'); if(sub) sub.classList.toggle('fam-masque', visibles.length<2);
-  if(fam) _derniereDeFamille[fam] = (id==='planning-global') ? 'suivi-prod' : (FAMILLES_NAV[fam].includes(id) ? id : _derniereDeFamille[fam]);
+  if(fam) _derniereDeFamille[fam] = (id==='planning-global') ? 'suivi-prod' : (id==='ach-livraisons' ? 'bl' : (FAMILLES_NAV[fam].includes(id) ? id : _derniereDeFamille[fam]));
   document.getElementById('tab-retours')?.classList.toggle('active', id==='retours');
   document.querySelectorAll('.seg-suivi button').forEach(b=>b.classList.toggle('active', b.dataset.v===id));
 }
@@ -4891,6 +4891,7 @@ let _derniereAction = 0, _navLock = null, _navLog = [];
 const ACH_ECRANS = ['stock','cdes','fourns','receptions','sorties','articles','previsionnel','reappro'];   // écrans de achats.html affichés dans l'ERP
 function showScreen(id){
   if(id==='achats') id='ach-cdes';
+  if(id==='bl') id='ach-livraisons';     // Bons de livraison : module de la page Achats (stock, articles, numérotation BL-AAAA-NNN)
   // Pendant un rechargement automatique des données, aucun saut de page non voulu par l'utilisateur
   if(_navLock && id!==_navLock && Date.now()-_derniereAction>1500){
     try{ _navLog.push(new Date().toLocaleTimeString('fr-FR')+' BLOQUÉ → '+id+' | '+((new Error().stack||'').split('\n').slice(2,5).join(' <- '))); _navLog=_navLog.slice(-20); }catch(e){}
@@ -4904,7 +4905,7 @@ function showScreen(id){
   // 'aleas' est maintenant un alias vers 'qualite' pour compatibilité ; le planning global est une vue du Suivi production
   const isAch = /^ach-/.test(id);
   const screenId = id==='aleas' ? 'qualite' : (isAch ? 'achats' : id);
-  const tabId    = id==='aleas' ? 'qualite' : (id==='planning-global' ? 'suivi-prod' : (id==='stock' ? 'bl' : id));
+  const tabId    = id==='aleas' ? 'qualite' : (id==='planning-global' ? 'suivi-prod' : ((id==='stock'||id==='ach-livraisons') ? 'bl' : id));
   document.getElementById('screen-'+screenId)?.classList.add('active');
   const tab=document.getElementById('tab-'+tabId);if(tab)tab.classList.add('active');
   if(isAch) showAchatsEcran(id.slice(4));
@@ -6794,6 +6795,19 @@ function _affPretsSurSemaine(emp, sem, at){
   return (emp.affectations||[]).filter(a=>a.type==='pret' && a.debut && a.debut<=F && (!a.fin || a.fin>=M) && a.atelier!==at);
 }
 function _affVeille(dateISO){ const d = new Date(dateISO+'T12:00:00'); d.setDate(d.getDate()-1); return _dateLocaleISO(d); }
+function _affLendemain(dateISO){ const d = new Date(dateISO+'T12:00:00'); d.setDate(d.getDate()+1); return _dateLocaleISO(d); }
+// Bouton « ⟶ Prolonger » de l'historique : prépare le formulaire (prêt, même atelier, à partir du lendemain de la fin actuelle)
+function affProlonger(affId){
+  const emp = (state.employes||[]).find(e=>e.id===_aff.empId); if(!emp) return;
+  const a = (emp.affectations||[]).find(x=>x.id===affId); if(!a) return;
+  const r = document.querySelector('input[name="af-type"][value="pret"]'); if(r) r.checked = true;
+  document.getElementById('af-atelier').value = a.atelier;
+  document.getElementById('af-debut').value = _affLendemain(a.fin);
+  document.getElementById('af-fin').value = '';
+  affChange();
+  const f = document.getElementById('af-fin'); f.focus(); try{ f.showPicker(); }catch(e){}
+  document.getElementById('af-info').innerHTML = `⟶ Prolongation du prêt à <b>${esc(a.atelier)}</b> (actuellement jusqu'au ${fmtDate(a.fin)}) : indiquez la <b>nouvelle date de fin</b> puis « Appliquer ».`;
+}
 function _affLib(s){ const p = String(s).split('-S'); return 'S'+p[1]+' / '+p[0]; }
 function _affLundiProchain(){ const d = new Date(); d.setDate(d.getDate()+(7-((d.getDay()+6)%7))); return _dateLocaleISO(d); }
 function affTags(e, today){
@@ -6825,9 +6839,12 @@ function affRender(reset){
   const today = _dateLocaleISO(new Date());
   const keep = reset ? null : { type:(document.querySelector('input[name="af-type"]:checked')||{}).value, at:(document.getElementById('af-atelier')||{}).value, d:(document.getElementById('af-debut')||{}).value, f:(document.getElementById('af-fin')||{}).value, c:(document.getElementById('af-comm')||{}).value };
   const now = atelierDe(emp,today), base = atelierBase(emp,today);
-  const type = (keep&&keep.type)||'mutation';
   const aff = _affTri(emp.affectations||[]);
-  const sel = (keep&&keep.at) || ATELIERS_H.find(a=>a!==now) || '';
+  // prêt en cours ou à venir : le formulaire propose directement sa prolongation (même atelier, à partir du lendemain de sa fin)
+  const pretActif = aff.filter(a=>a.type==='pret' && a.fin && a.fin>=today).pop();
+  const type = (keep&&keep.type)||(pretActif?'pret':'mutation');
+  const sel = (keep&&keep.at) || (pretActif&&pretActif.atelier) || ATELIERS_H.find(a=>a!==now) || '';
+  const debutDefaut = (keep&&keep.d) || (pretActif ? _affLendemain(pretActif.fin) : _affLundiProchain());
   const lib = a=>a.type==='pret'
     ? `⇄ Prêt à <b>${esc(a.atelier)}</b> du ${fmtDate(a.debut)} au ${fmtDate(a.fin)}`
     : (a.debut ? `→ Mutation vers <b>${esc(a.atelier)}</b> à partir du ${fmtDate(a.debut)}` : `Atelier d'origine : <b>${esc(a.atelier)}</b>`);
@@ -6842,7 +6859,7 @@ function affRender(reset){
     </div>
     <div class="field-2">
       <div class="field"><label>Nouvel atelier</label><select id="af-atelier" onchange="affChange()">${ATELIERS_H.map(a=>`<option value="${a}"${a===sel?' selected':''}>${a}</option>`).join('')}</select></div>
-      <div class="field"><label>Début (à partir du)</label><input type="date" id="af-debut" value="${(keep&&keep.d)||_affLundiProchain()}" onchange="affChange()"/></div>
+      <div class="field"><label>Début (à partir du)</label><input type="date" id="af-debut" value="${debutDefaut}" onchange="affChange()"/></div>
     </div>
     <div class="field-2">
       <div class="field" id="af-fin-wrap" style="${type==='pret'?'':'display:none'}"><label>Fin du prêt (retour automatique après)</label><input type="date" id="af-fin" value="${(keep&&keep.f)||''}" onchange="affChange()"/></div>
@@ -6852,7 +6869,7 @@ function affRender(reset){
     <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--text2);margin-bottom:6px">Historique des affectations</div>
     ${aff.length ? `<table style="width:100%;min-width:0;border-collapse:collapse;font-size:12px">${aff.map(a=>`<tr style="border-bottom:1px solid var(--border)">
         <td style="padding:5px 4px">${lib(a)}${a.comment?` <span style="color:var(--text3)">— ${esc(a.comment)}</span>`:''}</td>
-        <td style="padding:5px 4px;width:34px;text-align:right">${(a.type==='pret'||a.debut)?`<button class="btn btn-sm" title="Supprimer cette affectation" style="color:var(--red);padding:1px 6px" onclick="affSupprimer('${a.id}')">✕</button>`:''}</td></tr>`).join('')}</table>`
+        <td style="padding:5px 4px;width:120px;text-align:right;white-space:nowrap">${a.type==='pret'&&a.fin?`<button class="btn btn-sm" title="Prolonger ce prêt (nouvelle date de fin)" style="padding:1px 6px;margin-right:4px" onclick="affProlonger('${a.id}')">⟶ Prolonger</button>`:''}${(a.type==='pret'||a.debut)?`<button class="btn btn-sm" title="Supprimer cette affectation" style="color:var(--red);padding:1px 6px" onclick="affSupprimer('${a.id}')">✕</button>`:''}</td></tr>`).join('')}</table>`
       : `<div style="font-size:12px;color:var(--text3)">Aucun changement : atelier ${esc(emp.atelier||'—')} depuis l'arrivée.</div>`}
     <div style="font-size:11px;color:var(--text3);margin-top:10px">Les nouvelles saisies, plannings et feuilles suivent l'atelier en vigueur chaque semaine. Les semaines passées restent rattachées à l'atelier où les heures ont été saisies.</div>`;
   affChange();
@@ -6875,7 +6892,15 @@ function affChange(){
     el.innerHTML = `<b>${esc(emp.nom)}</b> est rattaché à <b>${esc(at)}</b> à partir de la semaine ${_affLib(s)} (avant : ${esc(base)}). ⚠ Le prêt à <b>${esc(bloq[0].atelier)}</b> en cours (jusqu'au ${fmtDate(bloq[0].fin)}) reste prioritaire : il restera en ${esc(bloq[0].atelier)} jusque-là — supprimez le prêt (✕) pour qu'il passe tout de suite en ${esc(at)}.`;
     return;
   }
+  if(type==='pret' && at===base){
+    const p = (emp.affectations||[]).filter(a=>a.type==='pret' && a.fin).sort((x,y)=>x.fin.localeCompare(y.fin)).pop();
+    el.innerHTML = `⚠ <b>${esc(at)}</b> est l'atelier de rattachement de ${esc(emp.nom)} : un prêt se fait vers un <b>autre</b> atelier.`
+      + (p ? ` Pour prolonger le prêt à <b>${esc(p.atelier)}</b> (jusqu'au ${fmtDate(p.fin)}), choisissez <b>${esc(p.atelier)}</b> ou cliquez sur « ⟶ Prolonger » dans l'historique.` : '');
+    return;
+  }
   if(type==='pret'){
+    const coll = (emp.affectations||[]).find(a=>a.type==='pret' && a.atelier===at && a.fin && d<=_affLendemain(a.fin) && (!f || f>=a.debut));
+    if(coll && f){ el.innerHTML = `⟶ <b>Prolongation</b> du prêt à <b>${esc(at)}</b> : du ${fmtDate(coll.debut<d?coll.debut:d)} au <b>${fmtDate(f>coll.fin?f:coll.fin)}</b> (au lieu du ${fmtDate(coll.fin)}), puis retour automatique en ${esc(base)}.`; return; }
     if(!f){ el.innerHTML = `Du ${fmtDate(d)} : <b>${esc(emp.nom)}</b> passe à <b>${esc(at)}</b> à partir de la semaine ${_affLib(s)} — indiquez la date de fin du prêt.`; return; }
     const ret = _semaineDecalee(getWeekISO(new Date(f+'T12:00:00')),1);
     el.innerHTML = `Prêté à <b>${esc(at)}</b> de la semaine ${_affLib(s)} jusqu'au ${fmtDate(f)} inclus, puis <b>retour automatique en ${esc(base)}</b> à partir de la semaine ${_affLib(ret)}.`;
@@ -6917,6 +6942,23 @@ function affAppliquer(){
   if(type==='pret'){
     if(!fin){ alert('Indiquez la date de fin du prêt : l\'employé reviendra automatiquement dans son atelier ensuite.'); return; }
     if(fin<debut){ alert('La date de fin du prêt est antérieure au début.'); return; }
+    if(at===atelierBase(emp,debut)){
+      const p = (emp.affectations||[]).filter(a=>a.type==='pret' && a.fin).sort((x,y)=>x.fin.localeCompare(y.fin)).pop();
+      alert('« '+at+' » est l\'atelier de rattachement de '+emp.nom+' : un prêt se fait vers un autre atelier.'+(p?'\n\nPour prolonger le prêt à '+p.atelier+' (jusqu\'au '+fmtDate(p.fin)+'), choisissez '+p.atelier+' dans « Nouvel atelier » ou cliquez sur « ⟶ Prolonger » dans l\'historique.':''));
+      return;
+    }
+    // Prêt vers le MÊME atelier qui chevauche ou suit directement un prêt existant = prolongation (fusion des deux périodes)
+    const meme = (emp.affectations||[]).find(a=>a.type==='pret' && a.atelier===at && a.fin && debut<=_affLendemain(a.fin) && fin>=a.debut);
+    if(meme){
+      const anc = JSON.parse(JSON.stringify(emp.affectations||[]));
+      const nd = debut<meme.debut?debut:meme.debut, nf = fin>meme.fin?fin:meme.fin;
+      if((emp.affectations||[]).some(a=>a.type==='pret' && a.id!==meme.id && a.debut<=nf && (!a.fin||a.fin>=nd))){ alert('Un autre prêt existe déjà sur cette période (voir l\'historique) : supprimez-le d\'abord.'); return; }
+      emp.affectations = JSON.parse(JSON.stringify(anc)).map(a=>{ if(a.id===meme.id){ a.debut=nd; a.fin=nf; if(comment) a.comment=comment; } return a; });
+      if(_affReclasser(emp, anc, nd)===false){ emp.affectations = anc; return; }
+      closeModal('modal-affect');
+      _affTerminer(emp, '⟶ Prêt de '+emp.nom+' à '+at+' prolongé jusqu\'au '+fmtDate(nf));
+      return;
+    }
     if((emp.affectations||[]).some(a=>a.type==='pret' && a.debut<=fin && (!a.fin||a.fin>=debut))){ alert('Un prêt existe déjà sur cette période (voir l\'historique) : supprimez-le d\'abord.'); return; }
   }
   if(at===atelierBase(emp,debut)){
