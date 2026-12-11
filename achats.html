@@ -549,7 +549,15 @@ body.ro .toolbar .btn-primary,body.ro .btn-red,body.ro button[onclick^="openEdit
     </select>
     <select class="btn" id="stock-fil-chantier" onchange="renderStock()"><option value="">Tous chantiers</option></select>
     <select class="btn" id="stock-fil-statut" onchange="renderStock()">
-      <option value="">Tous statuts</option><option value="en_stock">En stock</option><option value="en_attente">Attendu</option><option value="sorti">Sorti</option><option value="rebut">Rebut</option>
+      <option value="en_stock">En stock</option><option value="sorti">Plus en stock (sortis)</option><option value="">En stock + sortis</option><option value="rebut">Rebuts</option><option value="en_attente">Attendus</option>
+    </select>
+    <select class="btn" id="stock-tri-rapide" onchange="triStockRapide(this.value)" title="Ordre d'affichage (on peut aussi cliquer sur les titres de colonnes)">
+      <option value="">Trier…</option>
+      <option value="entree|desc">Les plus récents d'abord</option>
+      <option value="entree|asc">Les plus anciens d'abord</option>
+      <option value="chantier|asc">Par chantier</option>
+      <option value="emplacement|asc">Par emplacement</option>
+      <option value="designation|asc">Par désignation</option>
     </select>
     <button class="btn" onclick="openEmplacements()">📍 Emplacements</button>
     <button class="btn rw" onclick="openImportStockERP()" title="Copie dans cette page le stock saisi dans l'ERP (onglet Stock)">⬇ Reprendre le stock de l'ERP</button>
@@ -3533,17 +3541,20 @@ function renderStock(){
     if (v==='__aucun__' || noms.includes(v)) filCh.value = v;
   }
   const chSel = filCh?.value || '', stSel = document.getElementById('stock-fil-statut')?.value || '';
-  const rows=state.stock_mp.filter(s=>
+  // Articles qui ne sont plus en stock : reconstitués depuis l'historique des mouvements (le lot est supprimé du stock quand il est vidé)
+  const sortis = (stSel==='sorti' || stSel==='') ? articlesSortisStock() : [];
+  const rows=state.stock_mp.concat(sortis).filter(s=>
     (!q||s.designation.toLowerCase().includes(q)||(s.chantier_nom||'').toLowerCase().includes(q)||(s.fourn_nom||'').toLowerCase().includes(q)||(s.cde_num||'').toLowerCase().includes(q))
     && (!empAutorises || empAutorises.has(s.emplacementId||''))
     && (!typSel || (typSel==='tmp' ? s.type==='temporaire' : s.type!=='temporaire'))
     && (!chSel || (chSel==='__aucun__' ? !s.chantier_nom : (s.chantier_nom||'')===chSel))
     && (!stSel || (stSel==='sorti' ? !['en_stock','en_attente','rebut'].includes(s.statut) : s.statut===stSel))
+    && (stSel!=='' || s.statut==='en_stock' || s.statut==='sorti')
   );
   // Tri par colonne (clic sur l'en-tête ; 2e clic = ordre inverse)
   const T = _triStock, sens = T.sens==='desc' ? -1 : 1;
   const val = x => ({ designation:x.designation, emplacement:x.emplacementId?libelleEmplacement(x.emplacementId):'', fournisseur:x.fourn_nom||'', chantier:x.chantier_nom||'',
-    quantite:Number(x.quantite)||0, unite:x.unite||'', entree:x.entree||'', cde:x.cde_num||'', statut:x.statut||'' })[T.col];
+    quantite:Number(x.quantite)||0, unite:x.unite||'', entree:x.entree||'', cde:x.cde_num||'', statut:x.statut||'', sortie:x.sortie_le||'' })[T.col];
   if (T.col) rows.sort((a,b)=>{
     const va = val(a), vb = val(b);
     if (va==='' && vb!=='') return 1; if (vb==='' && va!=='') return -1;          // valeurs vides toujours en bas
@@ -3557,7 +3568,15 @@ function renderStock(){
   _stockLignesAff = rows.filter(s=>s.statut==='en_stock' && (Number(s.quantite)||0)>0).map(s=>s.id);
   Object.keys(_stockSel).forEach(id=>{ if (!state.stock_mp.some(x=>x.id===id && x.statut==='en_stock')) delete _stockSel[id]; });
   majSelStock();
-  document.getElementById('stock-tbody').innerHTML=rows.map(s=>`<tr class="${s.statut!=='en_stock'?'sorti':''}">
+  let _grp = null;
+  const titreGroupe = s => {
+    if (T.col!=='chantier' && T.col!=='emplacement') return '';
+    const g = T.col==='chantier' ? (s.chantier_nom||'Sans chantier') : (s.emplacementId?libelleEmplacement(s.emplacementId):'Non localisé');
+    if (g===_grp) return ''; _grp = g;
+    const n = rows.filter(x=>(T.col==='chantier' ? (x.chantier_nom||'Sans chantier') : (x.emplacementId?libelleEmplacement(x.emplacementId):'Non localisé'))===g).length;
+    return `<tr><td colspan="11" style="background:var(--blue-bg);color:var(--blue);font-weight:700;font-size:12px;padding:6px 12px">${T.col==='chantier'?'🏗':'📍'} ${esc(g)} <span style="font-weight:400;color:var(--text3)">· ${n} ligne(s)</span></td></tr>`;
+  };
+  document.getElementById('stock-tbody').innerHTML=rows.map(s=>titreGroupe(s)+`<tr class="${s.statut!=='en_stock'?'sorti':''}">
     <td class="rw">${s.statut==='en_stock' && (Number(s.quantite)||0)>0 ? `<input type="checkbox" ${_stockSel[s.id]?'checked':''} onchange="stockSel('${s.id}',this.checked)"/>` : ''}</td>
     <td style="font-weight:500">${esc(s.designation)}${s.type==='temporaire'?' <span class="badge badge-orange">Temporaire</span>':''}</td>
     <td>${s.emplacementId?`<span class="emp">${esc(libelleEmplacement(s.emplacementId))}</span>`:'<span style="color:var(--text3);font-size:11px">Non localisé</span>'}</td>
@@ -3567,9 +3586,31 @@ function renderStock(){
     <td style="font-size:12px;color:var(--text3)">${esc(s.unite||'')}</td>
     <td class="dp ${s.entree?'dp-green':'dp-orange'}" style="display:inline-block;margin-top:6px">${s.entree?fmtDate(s.entree):'en attente'}</td>
     <td style="font-size:11px">${s.cde_num?`<span class="badge badge-blue">${esc(s.cde_num)}</span>`:'—'}</td>
-    <td><span class="badge ${s.statut==='en_stock'?'badge-green':s.statut==='en_attente'?'badge-orange':s.statut==='rebut'?'badge-red':'badge-gray'}">${s.statut==='en_stock'?'En stock':s.statut==='en_attente'?'Attendu':s.statut==='rebut'?'♻️ Rebut':'Sorti'}</span></td>
-    <td style="white-space:nowrap">${s.statut==='en_stock' && (Number(s.quantite)||0)>0 ? `<button class="btn btn-sm rw" title="Faire un bon de sortie pour cette ligne" onclick="sortirLotsStock(['${s.id}'])">📤</button> ` : ''}<button class="btn btn-sm btn-red" onclick="deleteStock('${s.id}')">✕</button></td>
+    <td><span class="badge ${s.statut==='en_stock'?'badge-green':s.statut==='en_attente'?'badge-orange':s.statut==='rebut'?'badge-red':'badge-gray'}" ${s.virtuel?`title="${esc(s.detailSortie||'')}"`:''}>${s.statut==='en_stock'?'En stock':s.statut==='en_attente'?'Attendu':s.statut==='rebut'?'♻️ Rebut':(s.sortie_le?'Sorti le '+fmtDate(s.sortie_le):'Sorti')}</span></td>
+    <td style="white-space:nowrap">${s.virtuel ? `<button class="btn btn-sm" title="Voir l'historique de cet article" onclick="voirMouvementsArticle(${esc(JSON.stringify(s.designation))})">📜</button>` : ''}${!s.virtuel && s.statut==='en_stock' && (Number(s.quantite)||0)>0 ? `<button class="btn btn-sm rw" title="Faire un bon de sortie pour cette ligne" onclick="sortirLotsStock(['${s.id}'])">📤</button> ` : ''}${s.virtuel?'':`<button class="btn btn-sm btn-red" onclick="deleteStock('${s.id}')">✕</button>`}</td>
   </tr>`).join('');
+}
+// Articles entrés en stock (réception, entrée manuelle, transfert, retour…) puis entièrement sortis : une ligne par article + emplacement
+function articlesSortisStock() {
+  const enStock = new Set(state.stock_mp.filter(x=>x.statut==='en_stock' && (Number(x.quantite)||0)>0.0001).map(x=>normaliserDesignation(x.designation)+'|'+(x.emplacementId||'')));
+  const g = new Map();
+  mouvementsStock().slice().reverse().forEach(m=>{                 // du plus ancien au plus récent
+    const k = normaliserDesignation(m.designation)+'|'+(m.emplacementId||'');
+    if (enStock.has(k)) return;
+    const o = g.get(k) || { id:'v-'+k, virtuel:true, statut:'sorti', designation:m.designation, emplacementId:m.emplacementId||'', quantite:0, unite:m.unite||'', entree:'', fourn_nom:'', cde_num:'', chantier_nom:'', type:'', sortie_le:'', detailSortie:'' };
+    if (!o.unite && m.unite) o.unite = m.unite;
+    if (m.quantite>0 && !o.entree) { o.entree = m.date; if (m.type==='reception') { const d = String(m.detail||'').split(' · '); o.fourn_nom = d[0]||''; o.cde_num = d[1]||''; } }
+    if (m.quantite<0) { o.sortie_le = m.date; o.detailSortie = m.lib+(m.doc?' '+m.doc:'')+(m.chantier?' — '+m.chantier:''); if (m.chantier) o.chantier_nom = m.chantier; }
+    g.set(k, o);
+  });
+  return [...g.values()].filter(o=>o.sortie_le);
+}
+function triStockRapide(v) {
+  if (!v) return;
+  const [col, sens] = v.split('|'); _triStock = { col, sens };
+  try { localStorage.setItem('ach_tri_stock', JSON.stringify(_triStock)); } catch(e) {}
+  document.getElementById('stock-tri-rapide').value = '';
+  renderStock();
 }
 let _triStock = { col:'', sens:'asc' };
 try { _triStock = JSON.parse(localStorage.getItem('ach_tri_stock')||'null') || _triStock; } catch(e) {}
