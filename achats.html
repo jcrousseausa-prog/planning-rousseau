@@ -544,11 +544,13 @@ body.ro .toolbar .btn-primary,body.ro .btn-red,body.ro button[onclick^="openEdit
     <button class="btn" onclick="openEmplacements()">📍 Emplacements</button>
     <button class="btn rw" onclick="openImportStockERP()" title="Copie dans cette page le stock saisi dans l'ERP (onglet Stock)">⬇ Reprendre le stock de l'ERP</button>
     <button class="btn" onclick="openNewTransfert()">🔄 Transfert interne</button>
+    <button class="btn rw" id="stock-btn-sortie-sel" style="display:none" onclick="sortirLotsStock(Object.keys(_stockSel))">📤 Bon de sortie (<span id="stock-nb-sel">0</span>)</button>
     <button class="btn btn-primary" onclick="openNewStock()">+ Entrée stock</button>
   </div>
   <div class="table-wrap">
     <table class="stock-table">
       <thead><tr>
+        <th style="width:28px" class="rw"><input type="checkbox" id="stock-sel-tout" title="Tout sélectionner (lignes affichées)" onchange="stockSelTout(this.checked)"/></th>
         <th>Désignation</th><th>Emplacement</th><th>Fournisseur</th><th>Chantier</th>
         <th>Quantité</th><th>Unité</th><th>Entrée le</th><th>CDE n°</th><th>Statut</th><th></th>
       </tr></thead>
@@ -3519,9 +3521,14 @@ function renderStock(){
     && (!typSel || (typSel==='tmp' ? s.type==='temporaire' : s.type!=='temporaire'))
   );
   if(!rows.length){
-    document.getElementById('stock-tbody').innerHTML='<tr><td colspan="10" style="padding:2rem;text-align:center;color:var(--text3)">Aucune entrée en stock.</td></tr>';return;
+    _stockLignesAff = []; majSelStock();
+    document.getElementById('stock-tbody').innerHTML='<tr><td colspan="11" style="padding:2rem;text-align:center;color:var(--text3)">Aucune entrée en stock.</td></tr>';return;
   }
+  _stockLignesAff = rows.filter(s=>s.statut==='en_stock' && (Number(s.quantite)||0)>0).map(s=>s.id);
+  Object.keys(_stockSel).forEach(id=>{ if (!state.stock_mp.some(x=>x.id===id && x.statut==='en_stock')) delete _stockSel[id]; });
+  majSelStock();
   document.getElementById('stock-tbody').innerHTML=rows.map(s=>`<tr class="${s.statut!=='en_stock'?'sorti':''}">
+    <td class="rw">${s.statut==='en_stock' && (Number(s.quantite)||0)>0 ? `<input type="checkbox" ${_stockSel[s.id]?'checked':''} onchange="stockSel('${s.id}',this.checked)"/>` : ''}</td>
     <td style="font-weight:500">${esc(s.designation)}${s.type==='temporaire'?' <span class="badge badge-orange">Temporaire</span>':''}</td>
     <td>${s.emplacementId?`<span class="emp">${esc(libelleEmplacement(s.emplacementId))}</span>`:'<span style="color:var(--text3);font-size:11px">Non localisé</span>'}</td>
     <td style="font-size:12px;color:var(--text2)">${esc(s.fourn_nom||'—')}</td>
@@ -3531,8 +3538,44 @@ function renderStock(){
     <td class="dp ${s.entree?'dp-green':'dp-orange'}" style="display:inline-block;margin-top:6px">${s.entree?fmtDate(s.entree):'en attente'}</td>
     <td style="font-size:11px">${s.cde_num?`<span class="badge badge-blue">${esc(s.cde_num)}</span>`:'—'}</td>
     <td><span class="badge ${s.statut==='en_stock'?'badge-green':s.statut==='en_attente'?'badge-orange':s.statut==='rebut'?'badge-red':'badge-gray'}">${s.statut==='en_stock'?'En stock':s.statut==='en_attente'?'Attendu':s.statut==='rebut'?'♻️ Rebut':'Sorti'}</span></td>
-    <td><button class="btn btn-sm btn-red" onclick="deleteStock('${s.id}')">✕</button></td>
+    <td style="white-space:nowrap">${s.statut==='en_stock' && (Number(s.quantite)||0)>0 ? `<button class="btn btn-sm rw" title="Faire un bon de sortie pour cette ligne" onclick="sortirLotsStock(['${s.id}'])">📤</button> ` : ''}<button class="btn btn-sm btn-red" onclick="deleteStock('${s.id}')">✕</button></td>
   </tr>`).join('');
+}
+// ── Bon de sortie depuis l'onglet Stock (une ligne, ou plusieurs lignes cochées : ménage des articles temporaires…)
+let _stockSel = {}, _stockLignesAff = [];
+function stockSel(id, on) { if (on) _stockSel[id] = true; else delete _stockSel[id]; majSelStock(); }
+function stockSelTout(on) { _stockLignesAff.forEach(id=>{ if (on) _stockSel[id] = true; else delete _stockSel[id]; }); renderStock(); }
+function majSelStock() {
+  const n = Object.keys(_stockSel).length;
+  const b = document.getElementById('stock-btn-sortie-sel'); if (b) b.style.display = n ? '' : 'none';
+  const c = document.getElementById('stock-nb-sel'); if (c) c.textContent = n;
+  const t = document.getElementById('stock-sel-tout'); if (t) t.checked = _stockLignesAff.length>0 && _stockLignesAff.every(id=>_stockSel[id]);
+}
+function sortirLotsStock(ids) {
+  const lots = ids.map(id=>state.stock_mp.find(x=>x.id===id)).filter(x=>x && x.statut==='en_stock' && (Number(x.quantite)||0)>0);
+  if (!lots.length) return;
+  openNewSortie();
+  // chantier : celui des lignes s'il est commun à toutes
+  const chs = [...new Set(lots.map(l=>l.chantier_nom||''))];
+  if (chs.length===1 && chs[0]) document.getElementById('sx-chantier').value = chs[0];
+  document.getElementById('sx-demandeur').value = (_user && (_user.nom || _user.login)) || '';
+  // une ligne par article + emplacement (lots identiques regroupés)
+  const sortables = articlesSortables(), groupes = new Map();
+  lots.forEach(l=>{
+    const e = sortables.find(x=>lotCorrespondSortie(l, x)); if (!e) return;
+    const k = e.key+'|'+(l.emplacementId||'');
+    const g = groupes.get(k) || { e, emp: l.emplacementId||'', q: 0 }; g.q += Number(l.quantite)||0; groupes.set(k, g);
+  });
+  let i = 0;
+  groupes.forEach(g=>{
+    if (i>0) ajouterLigneSortie();
+    i = _sxNb;
+    const inp = document.getElementById('sx-art-'+i); inp.value = g.e.label; onSortieArticle(i, true);
+    const sel = document.getElementById('sx-empl-'+i); if ([...sel.options].some(o=>o.value===g.emp)) sel.value = g.emp;
+    document.getElementById('sx-qte-'+i).value = Math.round(g.q*1000)/1000;
+    onSortieEmpl(i);
+  });
+  _stockSel = {}; majSelStock();
 }
 // ═══ TRANSFERTS INTERNES ════════════════════════════════════════════════
 function stockDisponibleParEmplacement(designation) {
