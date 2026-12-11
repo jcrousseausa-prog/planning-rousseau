@@ -279,6 +279,9 @@ transition:all .3s;
 .login-error{background:var(--red-bg);color:var(--red);border:1px solid var(--red-border);border-radius:7px;padding:8px 12px;font-size:12px;margin-top:10px;display:none}
 #user-pill{display:none;align-items:center;gap:6px;font-size:12px;color:var(--text2);border:1px solid var(--border2);padding:6px 11px;border-radius:8px;background:var(--surface)}
 @media print { #login-screen{display:none!important} }
+/* Tranche « en parallèle » : ligne surlignée en jaune */
+tr.row-parallel>td{background:#FFF6BF!important}
+tr.row-parallel>td:first-child{box-shadow:inset 4px 0 0 #E0B400}
 </style>
 </head>
 <body>
@@ -1680,9 +1683,9 @@ rows.forEach((realIdx)=>{
 const t = tr[realIdx];
 const finP=finPos(t,atId);
 const fin=finP.date;
-const debutFracLabel=(t.debutFrac||0)>0?` <span style="font-size:9px;color:var(--text3)">(déb. ${t.debutFrac}/10)</span>`:'';
-const finFracLabel=(finP.frac>0&&finP.frac<10)?` <span style="font-size:9px;opacity:.8">${finP.frac}/10</span>`:'';
-html+=`<tr draggable="${!q&&!IS_READONLY}" data-id="${t._dbId||t.id||realIdx}"
+const debutFracLabel='';   // repère « (déb. x/10) » retiré : il gênait la lecture (le calcul en dixièmes de journée reste inchangé)
+const finFracLabel='';     // idem « x/10 » sous la fin de prod
+html+=`<tr draggable="${!q&&!IS_READONLY}" data-id="${t._dbId||t.id||realIdx}"${t.parallel?' class="row-parallel" title="En parallèle de la tranche précédente"':''}
 ondragstart="_dragRow=this;this.classList.add('dragging')"
 ondragend="this.classList.remove('dragging')"
 ondragover="event.preventDefault();this.classList.add('drag-over')"
@@ -1715,7 +1718,7 @@ ondrop="dropRow(event,'${atId}',${realIdx});this.classList.remove('drag-over')">
 ${IS_READONLY?'':`
 <td style="text-align:center;padding:2px"><button onclick="toggleFlag('${atId}',${realIdx},'lockDebut')" style="border:none;background:none;cursor:pointer;font-size:12px;opacity:${t.lockDebut?1:.25}" title="Figer début">🔒</button></td>
 <td style="text-align:center;padding:2px"><button onclick="toggleFlag('${atId}',${realIdx},'lockFin')" style="border:none;background:none;cursor:pointer;font-size:12px;opacity:${t.lockFin?1:.25}" title="Figer fin">🔒</button></td>
-<td style="text-align:center;padding:2px"><button onclick="toggleFlag('${atId}',${realIdx},'parallel')" style="border:none;background:none;cursor:pointer;font-size:12px;opacity:${t.parallel?1:.25}" title="Parallèle">⇉</button></td>
+<td style="text-align:center;padding:2px"><button onclick="toggleFlag('${atId}',${realIdx},'parallel')" style="border:${t.parallel?'1px solid #E0B400':'none'};background:${t.parallel?'#FFD84D':'none'};border-radius:5px;cursor:pointer;font-size:12px;font-weight:${t.parallel?700:400};opacity:${t.parallel?1:.25}" title="${t.parallel?'En parallèle — cliquer pour désactiver':'Parallèle'}">⇉</button></td>
 <td style="text-align:center">
 <button onclick="toggleTermine('${atId}',${realIdx})" title="${t.termine?'OF terminé — cliquer pour annuler':'Marquer cet OF comme terminé'}"
   style="border:none;background:none;cursor:pointer;font-size:18px;opacity:${t.termine?1:.25};transition:opacity .2s">
