@@ -315,6 +315,12 @@ body.ro .toolbar .btn-primary,body.ro .btn-red,body.ro button[onclick^="openEdit
 .reap-prev>summary{cursor:pointer;padding:12px 16px;font-weight:700;font-size:13px}
 .reap-prev-body{padding:0 16px 16px}
 .reap-detail td{background:var(--surface2);font-size:12px}
+#screen-stock th.st-tri{cursor:pointer;user-select:none;white-space:nowrap}
+#screen-stock th.st-tri:hover{color:var(--blue)}
+#screen-stock th.st-tri::after{content:' ⇅';opacity:.3;font-size:10px}
+#screen-stock th.st-tri.actif{color:var(--blue)}
+#screen-stock th.st-tri.actif[data-sens="asc"]::after{content:' ▲';opacity:1}
+#screen-stock th.st-tri.actif[data-sens="desc"]::after{content:' ▼';opacity:1}
 </style>
 </head>
 <body>
@@ -541,6 +547,10 @@ body.ro .toolbar .btn-primary,body.ro .btn-red,body.ro button[onclick^="openEdit
       <option value="std">Articles standards</option>
       <option value="tmp">Articles temporaires (projet)</option>
     </select>
+    <select class="btn" id="stock-fil-chantier" onchange="renderStock()"><option value="">Tous chantiers</option></select>
+    <select class="btn" id="stock-fil-statut" onchange="renderStock()">
+      <option value="">Tous statuts</option><option value="en_stock">En stock</option><option value="en_attente">Attendu</option><option value="sorti">Sorti</option><option value="rebut">Rebut</option>
+    </select>
     <button class="btn" onclick="openEmplacements()">📍 Emplacements</button>
     <button class="btn rw" onclick="openImportStockERP()" title="Copie dans cette page le stock saisi dans l'ERP (onglet Stock)">⬇ Reprendre le stock de l'ERP</button>
     <button class="btn" onclick="openNewTransfert()">🔄 Transfert interne</button>
@@ -551,8 +561,8 @@ body.ro .toolbar .btn-primary,body.ro .btn-red,body.ro button[onclick^="openEdit
     <table class="stock-table">
       <thead><tr>
         <th style="width:28px" class="rw"><input type="checkbox" id="stock-sel-tout" title="Tout sélectionner (lignes affichées)" onchange="stockSelTout(this.checked)"/></th>
-        <th>Désignation</th><th>Emplacement</th><th>Fournisseur</th><th>Chantier</th>
-        <th>Quantité</th><th>Unité</th><th>Entrée le</th><th>CDE n°</th><th>Statut</th><th></th>
+        <th class="st-tri" data-tri="designation" onclick="triStock('designation')">Désignation</th><th class="st-tri" data-tri="emplacement" onclick="triStock('emplacement')">Emplacement</th><th class="st-tri" data-tri="fournisseur" onclick="triStock('fournisseur')">Fournisseur</th><th class="st-tri" data-tri="chantier" onclick="triStock('chantier')">Chantier</th>
+        <th class="st-tri" data-tri="quantite" onclick="triStock('quantite')">Quantité</th><th class="st-tri" data-tri="unite" onclick="triStock('unite')">Unité</th><th class="st-tri" data-tri="entree" onclick="triStock('entree')">Entrée le</th><th class="st-tri" data-tri="cde" onclick="triStock('cde')">CDE n°</th><th class="st-tri" data-tri="statut" onclick="triStock('statut')">Statut</th><th></th>
       </tr></thead>
       <tbody id="stock-tbody"></tbody>
     </table>
@@ -3515,11 +3525,31 @@ function renderStock(){
   const empSel = filEmpl?.value || '';
   const empAutorises = empSel ? emplacementEtDescendants_(empSel) : null;
   const typSel = document.getElementById('stock-fil-type')?.value || '';
+  const filCh = document.getElementById('stock-fil-chantier');
+  if (filCh) {
+    const v = filCh.value;
+    const noms = [...new Set(state.stock_mp.map(s=>s.chantier_nom||'').filter(Boolean))].sort((a,b)=>a.localeCompare(b,'fr',{sensitivity:'base'}));
+    filCh.innerHTML = '<option value="">Tous chantiers</option><option value="__aucun__">Sans chantier</option>' + noms.map(n=>`<option value="${esc(n)}">${esc(n)}</option>`).join('');
+    if (v==='__aucun__' || noms.includes(v)) filCh.value = v;
+  }
+  const chSel = filCh?.value || '', stSel = document.getElementById('stock-fil-statut')?.value || '';
   const rows=state.stock_mp.filter(s=>
-    (!q||s.designation.toLowerCase().includes(q)||(s.chantier_nom||'').toLowerCase().includes(q))
+    (!q||s.designation.toLowerCase().includes(q)||(s.chantier_nom||'').toLowerCase().includes(q)||(s.fourn_nom||'').toLowerCase().includes(q)||(s.cde_num||'').toLowerCase().includes(q))
     && (!empAutorises || empAutorises.has(s.emplacementId||''))
     && (!typSel || (typSel==='tmp' ? s.type==='temporaire' : s.type!=='temporaire'))
+    && (!chSel || (chSel==='__aucun__' ? !s.chantier_nom : (s.chantier_nom||'')===chSel))
+    && (!stSel || (stSel==='sorti' ? !['en_stock','en_attente','rebut'].includes(s.statut) : s.statut===stSel))
   );
+  // Tri par colonne (clic sur l'en-tête ; 2e clic = ordre inverse)
+  const T = _triStock, sens = T.sens==='desc' ? -1 : 1;
+  const val = x => ({ designation:x.designation, emplacement:x.emplacementId?libelleEmplacement(x.emplacementId):'', fournisseur:x.fourn_nom||'', chantier:x.chantier_nom||'',
+    quantite:Number(x.quantite)||0, unite:x.unite||'', entree:x.entree||'', cde:x.cde_num||'', statut:x.statut||'' })[T.col];
+  if (T.col) rows.sort((a,b)=>{
+    const va = val(a), vb = val(b);
+    if (va==='' && vb!=='') return 1; if (vb==='' && va!=='') return -1;          // valeurs vides toujours en bas
+    return (typeof va==='number' ? va-vb : String(va).localeCompare(String(vb),'fr',{numeric:true,sensitivity:'base'})) * sens;
+  });
+  document.querySelectorAll('#screen-stock th.st-tri').forEach(th=>{ th.classList.toggle('actif', th.dataset.tri===T.col); th.dataset.sens = th.dataset.tri===T.col ? T.sens : ''; });
   if(!rows.length){
     _stockLignesAff = []; majSelStock();
     document.getElementById('stock-tbody').innerHTML='<tr><td colspan="11" style="padding:2rem;text-align:center;color:var(--text3)">Aucune entrée en stock.</td></tr>';return;
@@ -3540,6 +3570,13 @@ function renderStock(){
     <td><span class="badge ${s.statut==='en_stock'?'badge-green':s.statut==='en_attente'?'badge-orange':s.statut==='rebut'?'badge-red':'badge-gray'}">${s.statut==='en_stock'?'En stock':s.statut==='en_attente'?'Attendu':s.statut==='rebut'?'♻️ Rebut':'Sorti'}</span></td>
     <td style="white-space:nowrap">${s.statut==='en_stock' && (Number(s.quantite)||0)>0 ? `<button class="btn btn-sm rw" title="Faire un bon de sortie pour cette ligne" onclick="sortirLotsStock(['${s.id}'])">📤</button> ` : ''}<button class="btn btn-sm btn-red" onclick="deleteStock('${s.id}')">✕</button></td>
   </tr>`).join('');
+}
+let _triStock = { col:'', sens:'asc' };
+try { _triStock = JSON.parse(localStorage.getItem('ach_tri_stock')||'null') || _triStock; } catch(e) {}
+function triStock(col) {
+  _triStock = _triStock.col===col ? { col, sens: _triStock.sens==='asc' ? 'desc' : 'asc' } : { col, sens: (col==='entree'||col==='quantite') ? 'desc' : 'asc' };
+  try { localStorage.setItem('ach_tri_stock', JSON.stringify(_triStock)); } catch(e) {}
+  renderStock();
 }
 // ── Bon de sortie depuis l'onglet Stock (une ligne, ou plusieurs lignes cochées : ménage des articles temporaires…)
 let _stockSel = {}, _stockLignesAff = [];
