@@ -173,7 +173,7 @@ tr:last-child td{border-bottom:none}
 .bl-print-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}
 .bl-print-box{border:1px solid #888;padding:7px;font-size:11px;line-height:1.5;border-radius:3px}
 .bl-print-box strong{display:block;margin-bottom:3px;font-size:10px;text-transform:uppercase;letter-spacing:.05em}
-table.bl-lignes{width:100%;border-collapse:collapse;font-size:11px}
+table.bl-lignes{width:100%;border-collapse:collapse;font-size:11px;min-width:0}   /* min-width:0 : sinon la règle générale (980px) fait déborder le bon */
 table.bl-lignes th{background:#f0f0f0;padding:4px 7px;border:1px solid #888;text-align:left;font-size:10px;text-transform:uppercase}
 table.bl-lignes td{padding:4px 7px;border:1px solid #ccc;min-height:20px}
 table.bl-lignes td.r{text-align:right}
@@ -277,6 +277,9 @@ table.bl-lignes td.r{text-align:right}
 .cf-table thead th:hover{color:var(--text)}
 .cf-table td{white-space:nowrap;font-size:12px;padding:6px 10px}
 .cf-table td.txt{white-space:normal;min-width:200px;max-width:340px}
+.cf-table td.zone{max-width:70px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cf-btn-recep{background:var(--blue);color:#fff;border:none;border-radius:5px;width:22px;height:20px;padding:0;font-size:13px;line-height:20px;cursor:pointer;margin-right:5px;vertical-align:middle}
+.cf-btn-recep:hover{background:#123a66}
 .cf-table td.num{text-align:right;font-family:'DM Mono',monospace}
 .cf-table tbody tr:hover td{background:#FAFAF8}
 .cf-note{font-size:11px;color:var(--text3);margin:-2px 0 10px}
@@ -940,6 +943,11 @@ body.ro .toolbar .btn-primary,body.ro .btn-red,body.ro button[onclick^="openEdit
         <input type="date" id="mr-bl-date"/>
       </div>
     </div>
+    <div class="field-2" style="margin-bottom:12px">
+      <div class="field"><label>Contrôlé par</label><input type="text" id="mr-controle-par" list="mr-noms-list" autocomplete="off" placeholder="Nom de la personne qui a contrôlé la livraison"/></div>
+      <div class="field"><label>Mis en stock par</label><input type="text" id="mr-stock-par" list="mr-noms-list" autocomplete="off" placeholder="Nom de la personne qui a rangé la marchandise"/></div>
+      <datalist id="mr-noms-list"></datalist>
+    </div>
     <div id="mr-info" class="info-box" style="display:none">Sélectionnez une commande pour afficher ses lignes.</div>
     <div id="mr-lignes-wrap"></div>
     <div class="modal-footer">
@@ -988,8 +996,13 @@ body.ro .toolbar .btn-primary,body.ro .btn-red,body.ro button[onclick^="openEdit
 </div>
 <!-- ══ MODAL IMPRESSION BON DE RÉCEPTION ══ -->
 <div class="modal-bg" id="modal-print-bl" onclick="if(event.target===this)closeModal('modal-print-bl')">
-  <div class="modal" style="width:720px;max-width:98vw">
+  <div class="modal" style="width:min(1000px,97vw);max-width:97vw;max-height:94vh">
     <h2 id="mpb-title">Bon de réception</h2>
+    <div class="no-print rw" id="mpb-noms" style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:12px;padding:10px 12px;background:var(--bg);border:1px solid var(--border);border-radius:8px">
+      <div class="field" style="margin:0;flex:1;min-width:200px"><label>Contrôlé par</label><input type="text" id="mpb-controle-par" list="mr-noms-list" autocomplete="off"/></div>
+      <div class="field" style="margin:0;flex:1;min-width:200px"><label>Mis en stock par</label><input type="text" id="mpb-stock-par" list="mr-noms-list" autocomplete="off"/></div>
+      <button class="btn btn-primary" onclick="enregistrerNomsBR()">Enregistrer</button>
+    </div>
     <div id="mpb-body"></div>
     <div class="modal-footer no-print" id="bl-actions">
       <button class="btn" onclick="closeModal('modal-print-bl')">Fermer</button>
@@ -1442,7 +1455,8 @@ function cfCellule(col, v) {
   if (cfEstDate(v)) return `<td>${fmtDate(v)}</td>`;
   if (/€|euro|devis|facture|montant|prix/.test(n) && typeof v==='number') return `<td class="num">${fmtEuro(v)}</td>`;
   if (typeof v==='number') return `<td class="num">${fmtQte(v)}</td>`;
-  const long = /designation|commentaire|titre|tache|zone/.test(n) || String(v).length>40;
+  if (n==='zone') return `<td class="zone" title="${esc(v)}">${esc(v)}</td>`;   // colonne étroite
+  const long = /designation|commentaire|titre|tache/.test(n) || String(v).length>40;
   return `<td${long?' class="txt"':''}>${esc(v)}</td>`;
 }
 // Cellule « BR » d'une ligne du tableau ACHATS : un lien par bon de réception de cette commande
@@ -1453,8 +1467,8 @@ function cfCelluleBR(num, statut) {
   const t = cfNorm(statut);
   // bouton « Réceptionner » : ouvre directement la nouvelle réception sur cette commande (ligne pas encore entièrement reçue, ni annulée)
   const aRecevoir = !/receptionn|recu|livre|annul|solde/.test(t);
-  const btn = aRecevoir ? `<button class="btn btn-sm rw" style="margin-right:6px;padding:2px 8px" onclick="receptionnerCde('${esc(n)}')" title="Faire la réception de ${esc(n)}">📥 Réceptionner</button>` : '';
-  return '<td style="white-space:nowrap">' + btn + brs.map(r=>`<a href="#" onclick="ouvrirBR('${r.id}');return false" title="Ouvrir le bon de réception du ${fmtDate(r.blDate||r.date)}" style="color:var(--blue);font-weight:600;font-family:'DM Mono',monospace;margin-right:6px">${esc(recepNumero(r))}</a>`).join('') + '</td>';
+  const btn = aRecevoir ? `<button class="cf-btn-recep rw" onclick="receptionnerCde('${esc(n)}')" title="Réceptionner ${esc(n)}">⤓</button>` : '';
+  return '<td style="white-space:nowrap;width:1%">' + btn + brs.map(r=>`<a href="#" onclick="ouvrirBR('${r.id}');return false" title="Ouvrir le bon de réception du ${fmtDate(r.blDate||r.date)}" style="color:var(--blue);font-weight:600;font-family:'DM Mono',monospace;margin-right:6px">${esc(recepNumero(r))}</a>`).join('') + '</td>';
 }
 // Ouvre « Nouvelle réception » déjà remplie avec cette commande (depuis l'onglet Commandes fournisseur)
 function receptionnerCde(num) {
@@ -1518,7 +1532,7 @@ function renderCdesFournisseur() {
     + (cFact ? `<div class="metric"><div class="metric-k">Total ${esc(cFact)}</div><div class="metric-v">${fmtEuro(somme(cFact))}</div></div>` : '');
   document.getElementById('cf-note').textContent = `Tableau ACHATS (Google Sheet) — lecture seule${cf.maj?' · mis à jour le '+cf.maj:''}. Pour modifier une commande, éditer le tableau ACHATS puis cliquer sur « Actualiser ».`;
   // En-têtes triables
-  thead.innerHTML = '<tr><th title="📥 Réceptionner = faire la réception de cette commande · n° BR = ouvrir le bon de réception">Réception / BR</th>' + cf.colonnes.map(c=>`<th data-col="${esc(c)}">${esc(c)}<span class="tri-icone${cfTri.col===c?' actif':''}">${cfTri.col===c?(cfTri.sens===1?'▲':'▼'):'⇅'}</span></th>`).join('') + '</tr>';
+  thead.innerHTML = '<tr><th title="⤓ = faire la réception de cette commande · n° BR = ouvrir le bon de réception">Réc.</th>' + cf.colonnes.map(c=>`<th data-col="${esc(c)}">${esc(c)}<span class="tri-icone${cfTri.col===c?' actif':''}">${cfTri.col===c?(cfTri.sens===1?'▲':'▼'):'⇅'}</span></th>`).join('') + '</tr>';
   thead.querySelectorAll('th').forEach(th=>th.addEventListener('click',()=>trierCdesFournisseurPar(th.dataset.col)));
   const visibles = rows.slice(0, cfPage*CF_PAR_PAGE);
   tbody.innerHTML = visibles.length
@@ -2460,6 +2474,8 @@ function openNewReception() {
   { const n = genNumeroBL(); const e = document.getElementById('mr-bl-numero'); e.value = n; e.dataset.auto = n; }
   document.getElementById('mr-bl-date').value = new Date().toISOString().slice(0,10);
   { const bf = document.getElementById('mr-bl-fourn'); if (bf) bf.value = ''; }
+  ['mr-controle-par','mr-stock-par'].forEach(id=>{ const e=document.getElementById(id); if (e) e.value=''; });
+  remplirNomsReception();
   document.getElementById('mr-lignes-wrap').innerHTML = '';
   document.getElementById('mr-info').style.display = 'block';
   document.getElementById('mr-info').textContent = 'Saisissez le n° de commande (BC-…) ou, sans bon de livraison, le fournisseur pour afficher ses lignes.';
@@ -2820,6 +2836,8 @@ async function saveReception() {
     blNumero, brNumero: brAuto || blNumero, blDate, date: blDate,
     blFourn: (document.getElementById('mr-bl-fourn')?.value || '').trim(),
     creePar: (_user && (_user.nom || _user.login)) || '',
+    controlePar: (document.getElementById('mr-controle-par')?.value || '').trim(),
+    misEnStockPar: (document.getElementById('mr-stock-par')?.value || '').trim(),
     lignes: lignes.map(l=>({
       cdeLigneId: l.cdeLigneId, desc: l.desc, unite: l.unite, prixUnitaire: l.prixUnitaire,
       quantite: l.quantite, repartition: l.repartition,
@@ -3207,12 +3225,33 @@ function renderRecapCommandes() {
     </tr>`;
   }).join('');
 }
+// Noms proposés pour « Contrôlé par » / « Mis en stock par » : personne connectée + noms déjà saisis sur les BR
+function remplirNomsReception() {
+  const noms = new Set();
+  if (_user && (_user.nom || _user.login)) noms.add(_user.nom || _user.login);
+  (state.receptions||[]).forEach(r=>{ [r.controlePar, r.misEnStockPar].forEach(n=>{ if (n) noms.add(n); }); });
+  const dl = document.getElementById('mr-noms-list');
+  if (dl) dl.innerHTML = [...noms].sort((a,b)=>a.localeCompare(b,'fr')).map(n=>`<option value="${esc(n)}">`).join('');
+}
+let _mpbRecId = null;
+function enregistrerNomsBR() {
+  const r = state.receptions.find(x=>x.id===_mpbRecId); if (!r) return;
+  r.controlePar = document.getElementById('mpb-controle-par').value.trim();
+  r.misEnStockPar = document.getElementById('mpb-stock-par').value.trim();
+  document.getElementById('mpb-body').innerHTML = buildPrintBL(r, state.fournisseurs.find(f=>f.id===r.fournId));
+  saveData();
+  toast('✅ ' + (r.brNumero||r.blNumero) + ' : noms enregistrés');
+}
 function openPrintBL(id) {
   const r = state.receptions.find(x=>x.id===id);
   if (!r) return;
   const fourn = state.fournisseurs.find(f=>f.id===r.fournId);
   document.getElementById('mpb-title').textContent = 'Bon de réception — '+r.blNumero;
   document.getElementById('mpb-body').innerHTML = buildPrintBL(r, fourn);
+  _mpbRecId = r.id;
+  remplirNomsReception();
+  document.getElementById('mpb-controle-par').value = r.controlePar || '';
+  document.getElementById('mpb-stock-par').value = r.misEnStockPar || '';
   document.getElementById('modal-print-bl').classList.add('show');
 }
 // Logo de l'entreprise : repris de l'en-tête de la page (même image que sur la commande imprimée)
@@ -3256,8 +3295,8 @@ function buildPrintBL(r, fourn) {
       <tfoot><tr><td colspan="4" style="text-align:right;font-weight:700;padding:5px 7px">TOTAL HT</td><td class="r" style="font-weight:700">${fmtEuro(montant)}</td></tr></tfoot>
     </table>
     <div class="bl-sigs">
-      <div class="bl-sig-box">Contrôlé par</div>
-      <div class="bl-sig-box">Mis en stock par</div>
+      <div class="bl-sig-box">Contrôlé par${r.controlePar?`<div style="font-size:12px;font-weight:400;margin-top:8px">${esc(r.controlePar)}</div>`:''}</div>
+      <div class="bl-sig-box">Mis en stock par${r.misEnStockPar?`<div style="font-size:12px;font-weight:400;margin-top:8px">${esc(r.misEnStockPar)}</div>`:''}</div>
     </div>
     <div style="font-size:10px;color:#555;margin-top:10px;border-top:1px solid #ccc;padding-top:6px">Bon de réception créé${r.creePar?' par <b>'+esc(r.creePar)+'</b>':''}${cree?' le <b>'+cree+'</b>':''}. Marchandise contrôlée et mise en stock aux emplacements indiqués.</div>
   </div>`;
