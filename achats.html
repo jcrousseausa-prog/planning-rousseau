@@ -1446,12 +1446,23 @@ function cfCellule(col, v) {
   return `<td${long?' class="txt"':''}>${esc(v)}</td>`;
 }
 // Cellule « BR » d'une ligne du tableau ACHATS : un lien par bon de réception de cette commande
-function cfCelluleBR(num) {
+function cfCelluleBR(num, statut) {
   const n = normNumBC(num);
   if (!n || !/^BC/.test(n)) return '<td></td>';
   const brs = receptionsDeCde({ id: 'bc-'+n, num: n });
-  if (!brs.length) return '<td></td>';
-  return '<td style="white-space:nowrap">' + brs.map(r=>`<a href="#" onclick="ouvrirBR('${r.id}');return false" title="Ouvrir le bon de réception du ${fmtDate(r.blDate||r.date)}" style="color:var(--blue);font-weight:600;font-family:'DM Mono',monospace;margin-right:6px">${esc(recepNumero(r))}</a>`).join('') + '</td>';
+  const t = cfNorm(statut);
+  // bouton « Réceptionner » : ouvre directement la nouvelle réception sur cette commande (ligne pas encore entièrement reçue, ni annulée)
+  const aRecevoir = !/receptionn|recu|livre|annul|solde/.test(t);
+  const btn = aRecevoir ? `<button class="btn btn-sm rw" style="margin-right:6px;padding:2px 8px" onclick="receptionnerCde('${esc(n)}')" title="Faire la réception de ${esc(n)}">📥 Réceptionner</button>` : '';
+  return '<td style="white-space:nowrap">' + btn + brs.map(r=>`<a href="#" onclick="ouvrirBR('${r.id}');return false" title="Ouvrir le bon de réception du ${fmtDate(r.blDate||r.date)}" style="color:var(--blue);font-weight:600;font-family:'DM Mono',monospace;margin-right:6px">${esc(recepNumero(r))}</a>`).join('') + '</td>';
+}
+// Ouvre « Nouvelle réception » déjà remplie avec cette commande (depuis l'onglet Commandes fournisseur)
+function receptionnerCde(num) {
+  openNewReception();
+  const inp = document.getElementById('mr-cde');
+  inp.value = num;
+  onReceptionNumInput(true);
+  if (!_recCde) toast('Commande ' + num + ' introuvable pour la réception — vérifiez le n° ou cliquez sur « Actualiser »');
 }
 function cfRemplirFiltre(id, colonne, libelleTous, groupes) {
   const el = document.getElementById(id); if (!el) return;
@@ -1507,11 +1518,11 @@ function renderCdesFournisseur() {
     + (cFact ? `<div class="metric"><div class="metric-k">Total ${esc(cFact)}</div><div class="metric-v">${fmtEuro(somme(cFact))}</div></div>` : '');
   document.getElementById('cf-note').textContent = `Tableau ACHATS (Google Sheet) — lecture seule${cf.maj?' · mis à jour le '+cf.maj:''}. Pour modifier une commande, éditer le tableau ACHATS puis cliquer sur « Actualiser ».`;
   // En-têtes triables
-  thead.innerHTML = '<tr><th title="Bons de réception de cette commande — clic = ouvrir le bon">BR</th>' + cf.colonnes.map(c=>`<th data-col="${esc(c)}">${esc(c)}<span class="tri-icone${cfTri.col===c?' actif':''}">${cfTri.col===c?(cfTri.sens===1?'▲':'▼'):'⇅'}</span></th>`).join('') + '</tr>';
+  thead.innerHTML = '<tr><th title="📥 Réceptionner = faire la réception de cette commande · n° BR = ouvrir le bon de réception">Réception / BR</th>' + cf.colonnes.map(c=>`<th data-col="${esc(c)}">${esc(c)}<span class="tri-icone${cfTri.col===c?' actif':''}">${cfTri.col===c?(cfTri.sens===1?'▲':'▼'):'⇅'}</span></th>`).join('') + '</tr>';
   thead.querySelectorAll('th').forEach(th=>th.addEventListener('click',()=>trierCdesFournisseurPar(th.dataset.col)));
   const visibles = rows.slice(0, cfPage*CF_PAR_PAGE);
   tbody.innerHTML = visibles.length
-    ? visibles.map(l=>'<tr>'+cfCelluleBR(l[cf.colonnes[0]])+cf.colonnes.map(c=>cfCellule(c,l[c])).join('')+'</tr>').join('')
+    ? visibles.map(l=>'<tr>'+cfCelluleBR(l[cf.colonnes[0]], l[cfCol('statut')])+cf.colonnes.map(c=>cfCellule(c,l[c])).join('')+'</tr>').join('')
     : `<tr><td colspan="${Math.max(cf.colonnes.length+1,1)}" style="padding:2rem;text-align:center;color:var(--text3)">Aucune commande ne correspond.</td></tr>`;
   document.getElementById('cf-more').innerHTML = rows.length>visibles.length
     ? `<button class="btn" onclick="cfAfficherPlus()">Afficher plus (${rows.length-visibles.length} lignes restantes)</button>` : '';
