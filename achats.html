@@ -179,6 +179,8 @@ table.bl-lignes td{padding:4px 7px;border:1px solid #ccc;min-height:20px}
 table.bl-lignes td.r{text-align:right}
 .bl-sigs{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
 .bl-sig-box{border:1px solid #888;border-radius:3px;padding:7px;min-height:55px;font-size:10px;font-weight:700}
+#bliv-lignes input,#bliv-lignes select{padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:12px;background:var(--surface)}
+#bliv-lignes select:disabled{opacity:.5}
 .screen{display:none}.screen.active{display:block}
 @keyframes fadeIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 .screen.active{animation:fadeIn .18s ease}
@@ -351,6 +353,7 @@ body.ro .toolbar .btn-primary,body.ro .btn-red,body.ro button[onclick^="openEdit
   <button class="app-tab" id="tab-fourns" onclick="showTab('fourns')">🏢 Fournisseurs</button>
   <button class="app-tab" id="tab-receptions" onclick="showTab('receptions')">🚚 Bons de réception</button>
   <button class="app-tab" id="tab-sorties" onclick="showTab('sorties')">📤 Bons de sortie</button>
+  <button class="app-tab" id="tab-livraisons" onclick="showTab('livraisons')">🚛 Bons de livraison</button>
   <button class="app-tab" id="tab-stock" onclick="showTab('stock')">📦 Stock</button>
   <button class="app-tab" id="tab-articles" onclick="showTab('articles')">🗂️ Base articles</button>
   <button class="app-tab" id="tab-previsionnel" onclick="showTab('previsionnel')">📈 Prévisionnel</button>
@@ -477,8 +480,54 @@ body.ro .toolbar .btn-primary,body.ro .btn-red,body.ro button[onclick^="openEdit
   <div class="metrics" id="sortie-metrics" style="margin-bottom:12px"></div>
   <div id="sortie-list"></div>
 </div>
+<!-- ══ BONS DE LIVRAISON ══ -->
+<div class="screen" id="screen-livraisons">
+  <div class="toolbar no-print">
+    <div class="search-wrap">
+      <span class="search-icon">🔍</span>
+      <input type="text" id="bliv-search" placeholder="Rechercher…" title="Recherche : n° BL, chantier, article, chauffeur, référence" oninput="renderLivraisons()"/>
+    </div>
+    <select class="btn" id="bliv-fil-statut" onchange="renderLivraisons()">
+      <option value="">Tous statuts</option><option value="brouillon">Brouillons</option><option value="valide">Validés</option><option value="annule">Annulés</option>
+    </select>
+    <select class="btn" id="bliv-fil-chantier" onchange="renderLivraisons()"><option value="">Tous chantiers</option></select>
+    <span style="flex:1"></span>
+    <button class="btn btn-primary" onclick="openNewBLiv()">+ Nouveau bon de livraison</button>
+  </div>
+  <div class="metrics" id="bliv-metrics" style="margin-bottom:12px"></div>
+  <div id="bliv-list"></div>
+</div>
 <!-- ══ STOCK ══ -->
 <div class="screen" id="screen-stock">
+  <div class="toolbar no-print" style="margin-bottom:10px">
+    <div style="display:inline-flex;border:1px solid var(--border);border-radius:8px;overflow:hidden">
+      <button class="btn" id="stv-stock" style="border:none;border-radius:0" onclick="stockVue('stock')">📦 Stock</button>
+      <button class="btn" id="stv-mvt" style="border:none;border-radius:0" onclick="stockVue('mvt')">📜 Historique des mouvements</button>
+    </div>
+  </div>
+  <div id="st-bloc-mvt" style="display:none">
+    <div class="toolbar no-print">
+      <div class="search-wrap"><span class="search-icon">🔍</span>
+        <input type="text" id="mvt-search" placeholder="Article, document, chantier…" title="Recherche : article, n° de document (BR, BS, BL), chantier, personne" oninput="renderMouvements()"/></div>
+      <select class="btn" id="mvt-type" onchange="renderMouvements()">
+        <option value="">Tous mouvements</option><option value="+">Entrées uniquement</option><option value="-">Sorties uniquement</option>
+        <option value="reception">Réceptions</option><option value="sortie">Bons de sortie</option><option value="bl">Bons de livraison</option>
+        <option value="transfert">Transferts</option><option value="correction">Corrections / inventaire</option><option value="rebut">Rebuts</option><option value="manuel">Entrées / suppressions manuelles</option>
+      </select>
+      <select class="btn" id="mvt-periode" onchange="renderMouvements()">
+        <option value="30">30 derniers jours</option><option value="90">90 derniers jours</option><option value="365">12 derniers mois</option><option value="">Tout l'historique</option>
+      </select>
+      <select class="btn" id="mvt-empl" onchange="renderMouvements()"><option value="">Tous emplacements</option></select>
+      <button class="btn" onclick="exporterMouvementsCSV()">⬇ Export (CSV)</button>
+    </div>
+    <div class="metrics" id="mvt-metrics" style="margin-bottom:12px"></div>
+    <div class="table-wrap"><table class="stock-table">
+      <thead><tr><th>Date</th><th>Mouvement</th><th>Article</th><th style="text-align:right">Quantité</th><th>Emplacement</th><th>Chantier</th><th>Document</th><th>Par / détail</th></tr></thead>
+      <tbody id="mvt-tbody"></tbody>
+    </table></div>
+    <p style="font-size:11px;color:var(--text3);margin-top:8px">Historique reconstitué à partir des documents : bons de réception, bons de sortie, bons de livraison (validés / annulés), transferts, corrections d'inventaire, rebuts, et entrées / suppressions manuelles (enregistrées à partir d'aujourd'hui).</p>
+  </div>
+  <div id="st-bloc-stock">
   <div class="toolbar no-print">
     <div class="search-wrap">
       <span class="search-icon">🔍</span>
@@ -506,6 +555,7 @@ body.ro .toolbar .btn-primary,body.ro .btn-red,body.ro button[onclick^="openEdit
       <tbody id="stock-tbody"></tbody>
     </table>
   </div>
+</div>
 </div>
 <!-- ══ BASE ARTICLES ══ -->
 <div class="screen" id="screen-articles">
@@ -983,6 +1033,54 @@ body.ro .toolbar .btn-primary,body.ro .btn-red,body.ro button[onclick^="openEdit
     </div>
   </div>
 </div>
+<!-- ══ MODAL BON DE LIVRAISON (saisie) ══ -->
+<div class="modal-bg" id="modal-bliv">
+  <div class="modal" style="width:min(1100px,97vw);max-height:94vh">
+    <h2 id="mbliv-titre">Nouveau bon de livraison</h2>
+    <datalist id="dl-bliv-articles"></datalist><datalist id="dl-bliv-chauffeurs"></datalist><datalist id="dl-bliv-camions"></datalist>
+    <div class="field-2" style="grid-template-columns:2fr 1fr">
+      <div class="field"><label>Chantier *</label>
+        <select id="bliv-chantier" onchange="onBLivChantier()"><option value="">— Choisir le chantier —</option></select></div>
+      <div class="field"><label>Date *</label><input type="date" id="bliv-date"/></div>
+    </div>
+    <div class="field-2">
+      <div class="field"><label>Destinataire <span style="text-transform:none;font-weight:400;color:var(--text3)">(repris de la fiche projet, modifiable)</span></label>
+        <textarea id="bliv-dest" rows="3" style="resize:vertical" placeholder="Nom&#10;Adresse"></textarea></div>
+      <div>
+        <div class="field"><label>Référence</label><input type="text" id="bliv-ref" placeholder="Ex : HYROME ZA — BL S17"/></div>
+        <div class="field-2" style="margin:0">
+          <div class="field"><label>Chauffeur</label><input type="text" id="bliv-chauffeur" list="dl-bliv-chauffeurs" autocomplete="off"/></div>
+          <div class="field"><label>Camion / immat.</label><input type="text" id="bliv-camion" list="dl-bliv-camions" autocomplete="off" placeholder="38T, ZZ-123-ZZ…"/></div>
+        </div>
+      </div>
+    </div>
+    <div style="font-size:11px;font-weight:600;color:var(--text2);text-transform:uppercase;letter-spacing:.05em;margin:4px 0 6px">Articles livrés</div>
+    <div style="font-size:11px;color:var(--text3);margin-bottom:6px">Liste : 📦 articles en stock du projet, 📦 articles standard en stock, puis articles standard hors stock. Vous pouvez aussi taper un article libre (non géré en stock). Seuls les articles 📦 sont sortis du stock, à la <b>validation</b> du BL.</div>
+    <div class="table-wrap" style="margin-bottom:8px">
+      <table class="stock-table" style="table-layout:fixed;min-width:0">
+        <thead><tr><th>Article *</th><th style="width:100px">Quantité *</th><th style="width:80px">Unité</th><th style="width:230px">Emplacement (disponible)</th><th style="width:44px"></th></tr></thead>
+        <tbody id="bliv-lignes"></tbody>
+      </table>
+    </div>
+    <div style="margin-bottom:14px"><button class="btn btn-sm" type="button" onclick="ajouterLigneBLiv()">+ Ajouter un article</button></div>
+    <div class="modal-footer">
+      <button class="btn" onclick="closeModal('modal-bliv')">Annuler</button>
+      <button class="btn" id="bliv-btn-brouillon" onclick="saveBLiv(false)">Enregistrer le brouillon</button>
+      <button class="btn btn-primary" id="bliv-btn-valider" onclick="saveBLiv(true)">✓ Valider + imprimer</button>
+    </div>
+  </div>
+</div>
+<!-- ══ MODAL IMPRESSION BON DE LIVRAISON ══ -->
+<div class="modal-bg" id="modal-print-bliv" onclick="if(event.target===this)closeModal('modal-print-bliv')">
+  <div class="modal" style="width:min(860px,97vw);max-width:97vw;max-height:94vh">
+    <h2 id="mpbliv-title">Bon de livraison</h2>
+    <div id="mpbliv-body"></div>
+    <div class="modal-footer no-print">
+      <button class="btn" onclick="closeModal('modal-print-bliv')">Fermer</button>
+      <button class="btn btn-primary" onclick="imprimerDocument(document.getElementById('mpbliv-body').innerHTML, document.getElementById('mpbliv-title').textContent)">🖨 Imprimer / PDF</button>
+    </div>
+  </div>
+</div>
 <!-- ══ MODAL IMPRESSION BON DE SORTIE ══ -->
 <div class="modal-bg" id="modal-print-bs" onclick="if(event.target===this)closeModal('modal-print-bs')">
   <div class="modal" style="width:720px;max-width:98vw">
@@ -1166,6 +1264,8 @@ function lireSession(){
 function estTest(){ return !!_user && TEST_USERS.indexOf(String(_user.login||'').toLowerCase())>=0; }
 // ═══ STATE ════════════════════════════════════════════════════════════════
 let state = {
+  bons_livraison: [],        // bons de livraison (onglet « Bons de livraison ») — enregistrés dans ACH_J_BonsLivraison
+  bls_erp: [],               // anciens BL de l'ERP (onglet ERP_BL) : seulement pour continuer la numérotation BL-AAAA-NNN
   planningLiv: { lignes: [], maj: '', erreur: '', charge: false },   // fichier « Planning Livraison » (A date, B chantier, C fournisseur, D commentaires)
   commandes: [],
   fournisseurs: [],          // liste utilisée par les formulaires : l'onglet FOURNISSEUR du tableau ACHATS (à défaut, anciennes fiches de l'ERP)
@@ -1225,6 +1325,7 @@ async function loadChantiers() {
       state.chantiers = r.data.chantiers||[];
       state.articles_stock = r.data.stock||[];
       state.employes = (r.data.employes||[]).filter(e=>!e.inactif);
+      state.bls_erp = r.data.bls||[];
     }
   } catch(e) { console.warn('loadChantiers:', e); }
 }
@@ -1242,6 +1343,8 @@ async function loadData() {
         state.emplacements = r.emplacements || [];
         state.receptions   = r.receptions   || [];
         state.sorties      = r.sorties      || [];
+        state.bons_livraison = Array.isArray(r.bons_livraison) ? r.bons_livraison : [];
+        state._blivServeur = Array.isArray(r.bons_livraison);   // false = Apps Script pas encore à jour (les BL ne seraient pas enregistrés)
         state.transferts    = r.transferts   || [];
         state.emplacements_defaut = r.emplacements_defaut || [];
         state.articles      = r.articles     || [];
@@ -1322,7 +1425,7 @@ async function _saveLancer() {
 }
 // Listes enregistrées (clé envoyée au serveur → liste de la page). La page ne renvoie que celles qui ont changé depuis le dernier enregistrement confirmé :
 // un bon de réception n'oblige plus le serveur à retraiter tout le stock, les commandes, les articles… (serveur récent seulement : voir r.serveur au chargement)
-const _CLES_ACH = {commandes:'commandes', fournisseurs:'fournisseursInternes', stock_mp:'stock_mp', emplacements:'emplacements', receptions:'receptions', sorties:'sorties',
+const _CLES_ACH = {commandes:'commandes', fournisseurs:'fournisseursInternes', stock_mp:'stock_mp', emplacements:'emplacements', receptions:'receptions', sorties:'sorties', bons_livraison:'bons_livraison',
   transferts:'transferts', emplacements_defaut:'emplacements_defaut', articles:'articles', rebuts:'rebuts', previsions_conso:'previsions_conso', corrections_stock:'corrections_stock'};
 let _sigEnvoyee = {}, _serveurDiff = false, _dureeSave = 0;
 function _sigInit() { _sigEnvoyee = {}; Object.keys(_CLES_ACH).forEach(function(k){ try { _sigEnvoyee[k] = JSON.stringify(state[_CLES_ACH[k]] || []); } catch(e) {} }); }
@@ -1347,6 +1450,11 @@ async function _saveDataUneFois() {
       const connus = new Set(state.sorties.map(x=>x.id));
       const nouveaux = r.sorties_recuperees.filter(x=>x && !connus.has(x.id));
       if (nouveaux.length) { state.sorties.push(...nouveaux); try { renderSorties(); } catch(e) {} toast('ℹ ' + nouveaux.length + ' bon(s) de sortie déjà enregistrés par ailleurs ont été ajoutés à cette page'); }
+    }
+    if (Array.isArray(r.bons_livraison_recuperees) && r.bons_livraison_recuperees.length) {
+      const connus = new Set(state.bons_livraison.map(x=>x.id));
+      const nouveaux = r.bons_livraison_recuperees.filter(x=>x && !connus.has(x.id));
+      if (nouveaux.length) { state.bons_livraison.push(...nouveaux); try { renderLivraisons(); } catch(e) {} toast('ℹ ' + nouveaux.length + ' bon(s) de livraison créés sur un autre poste ont été ajoutés à cette page'); }
     }
     if (Array.isArray(r.receptions_recuperees) && r.receptions_recuperees.length) {
       // Des bons existent sur le serveur mais cette page ne les connaissait pas (page ouverte trop longtemps / copie périmée) : on les ajoute ici
@@ -1399,6 +1507,8 @@ function showTab(id) {
   document.getElementById('tab-'+id).classList.add('active');
   if (id==='reappro') { try { renderReappro(); } catch(e) { console.warn(e); } }
   if (id==='previsionnel') { try { pvVueInit(); } catch(e) { console.warn(e); } }
+  if (id==='livraisons') { try { renderLivraisons(); } catch(e) { console.warn(e); } }
+  if (id==='stock') { try { stockVue(_stockVue); } catch(e) { console.warn(e); } }
   if (id==='sorties') { try { renderSorties(); } catch(e) { console.warn(e); } }
 }
 // Aller sur un autre écran : en mode intégré, c'est l'ERP qui change d'onglet (la barre d'onglets est la sienne)
@@ -3350,9 +3460,11 @@ function saveStock() {
   const fourn=state.fournisseurs.find(f=>f.id===fournId);
   const chantierEl=document.getElementById('ms-chantier');
   const chantier=state.chantiers.find(c=>c.id===chantierEl.value);
+  const qEntree = parseFloat(document.getElementById('ms-qte').value)||0;
+  tracerMouvementManuel('entree', { designation, quantite:qEntree, unite:document.getElementById('ms-unite').value.trim(), emplacementId:document.getElementById('ms-emplacement').value||'', chantier_nom:chantier?.nom||'', cde_num:document.getElementById('ms-cde').value });
   state.stock_mp.push({
     id:uid(),designation,
-    quantite: parseFloat(document.getElementById('ms-qte').value)||0,
+    quantite: qEntree,
     unite:document.getElementById('ms-unite').value.trim(),
     emplacementId: document.getElementById('ms-emplacement').value||'',
     fourn_id:fournId,fourn_nom:fourn?.nom||'',
@@ -3366,6 +3478,8 @@ function saveStock() {
 }
 function deleteStock(id){
   if(!confirm('Supprimer cette entrée ?'))return;
+  const lot = state.stock_mp.find(s=>s.id===id);
+  if (lot && lot.statut==='en_stock' && (Number(lot.quantite)||0)>0) tracerMouvementManuel('suppression', lot);
   state.stock_mp=state.stock_mp.filter(s=>s.id!==id);
   saveData();renderStock();renderArticles();
 }
@@ -3823,7 +3937,7 @@ function renderArticles() {
         </div>
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
           <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--text2)">Stock par emplacement</div>
-          <span style="display:flex;gap:6px"><button class="btn btn-sm rw" onclick="event.stopPropagation();openCorrection('${a.id}')">± Corriger le stock</button>
+          <span style="display:flex;gap:6px"><button class="btn btn-sm" onclick="event.stopPropagation();voirMouvementsArticle(${esc(JSON.stringify(a.designation))})" title="Historique des entrées / sorties de cet article">📜 Mouvements</button><button class="btn btn-sm rw" onclick="event.stopPropagation();openCorrection('${a.id}')">± Corriger le stock</button>
           <button class="btn btn-sm btn-primary" onclick="event.stopPropagation();openNewStockPourArticle('${a.id}')">+ Entrée stock</button></span>
         </div>
         ${Object.keys(stock.parEmplacement).length?`<div class="table-wrap" style="margin-bottom:12px">
@@ -4462,7 +4576,7 @@ function saveCorrection() {
   toast('Stock corrigé : '+fmtQte(avant)+' → '+fmtQte(apres));
 }
 function historiqueCorrectionsArticle(a) {
-  return state.corrections_stock.filter(c=>c.articleId===a.id || normaliserDesignation(c.designation)===normaliserDesignation(a.designation));
+  return state.corrections_stock.filter(c=>!c.nature && (c.articleId===a.id || normaliserDesignation(c.designation)===normaliserDesignation(a.designation)));
 }
 // ═══ IMPORT D'ARTICLES PAR COPIER-COLLER (fiches + stock de départ) ═══
 const IA_ORDRE = ['des','unite','stock','emp','fourn','mini','maxi','delai','qr'];
@@ -4916,6 +5030,462 @@ function buildPrintBS(x) {
     </div>
     <div style="font-size:10px;color:#555;margin-top:10px;border-top:1px solid #ccc;padding-top:6px">Bon de sortie créé${x.creePar?' par <b>'+esc(x.creePar)+'</b>':''}${cree?' le <b>'+cree+'</b>':''}. Marchandise sortie du stock aux emplacements indiqués.</div>
   </div>`;
+}
+
+// ═══ BONS DE LIVRAISON ════════════════════════════════════════════════════
+// Un BL est créé en brouillon (aucun mouvement de stock) ; à la validation (« Valider + imprimer »), les articles 📦 sont sortis du stock.
+// Lignes : article en stock (projet ou standard, avec emplacement de prélèvement), article standard hors stock, ou article libre.
+// Un BL n'est jamais supprimé : il peut être annulé ; si il était validé, les quantités sorties sont remises en stock (même emplacement).
+const BLIV_EXPEDITEUR = ['CHARPENTE MENUISERIE ROUSSEAU','9 CHEMIN DU TOUR DU BOIS','49770 LONGUENÉE-EN-ANJOU'];
+let _blivEdit = null, _blivNb = 0, _blivOptions = [], _blivEnvoi = false;
+function genNumeroBLiv() {
+  const annee = new Date().getFullYear(), re = new RegExp('^BL-'+annee+'-(\\d+)$','i');
+  let max = 0;
+  [...(state.bons_livraison||[]).map(b=>b.numero), ...(state.bls_erp||[]).map(b=>b.num)].forEach(n=>{ const m = String(n||'').trim().match(re); if (m) max = Math.max(max, parseInt(m[1],10)); });
+  return `BL-${annee}-${String(max+1).padStart(3,'0')}`;
+}
+function chantierParId(id) { return (state.chantiers||[]).find(c=>c.id===id) || null; }
+// Options de la liste « Article » pour un chantier : stock du projet, stock standard, catalogue standard hors stock
+function optionsArticlesBLiv(chantierId) {
+  const out = [], vus = new Set();
+  const sortables = articlesSortables();
+  sortables.filter(a=>a.type==='temporaire' && a.chantierId===chantierId).forEach(a=>{
+    out.push({ label: '📦 Projet — '+a.designation+' ('+fmtQte(a.total)+' '+(a.unite||'')+')', kind:'stock', key:a.key, designation:a.designation, unite:a.unite });
+  });
+  sortables.filter(a=>a.type!=='temporaire').forEach(a=>{
+    vus.add(normaliserDesignation(a.designation));
+    out.push({ label: '📦 '+a.designation+' ('+fmtQte(a.total)+' '+(a.unite||'')+')', kind:'stock', key:a.key, designation:a.designation, unite:a.unite });
+  });
+  articlesStandards().forEach(a=>{
+    if (vus.has(normaliserDesignation(a.designation))) return;
+    out.push({ label: a.designation+' — hors stock', kind:'catalogue', key:'', designation:a.designation, unite:a.unite||'' });
+  });
+  return out;
+}
+function trouverOptionBLiv(txt) {
+  const n = recepNorm(txt); if (!n) return null;
+  return _blivOptions.find(o=>recepNorm(o.label)===n) || null;
+}
+function openNewBLiv() { openEditBLiv(null); }
+function openEditBLiv(id) {
+  if (!state._chargeOk) { toast('Données non chargées : rechargez la page'); return; }
+  if (!state._blivServeur) { alert('⚠ Le serveur (Apps Script) n\'est pas encore à jour pour enregistrer les bons de livraison.\n\nPubliez la nouvelle version de Code.gs, puis rechargez la page (Ctrl+F5).'); return; }
+  const b = id ? state.bons_livraison.find(x=>x.id===id) : null;
+  if (b && b.statut!=='brouillon') { openPrintBLiv(b.id); return; }
+  _blivEdit = b ? b.id : null;
+  const sel = document.getElementById('bliv-chantier');
+  const chs = (state.chantiers||[]).filter(c=>c.actif!==false || (b && c.id===b.chantierId)).sort((x,y)=>String(x.nom).localeCompare(String(y.nom),'fr',{sensitivity:'base'}));
+  sel.innerHTML = '<option value="">— Choisir le chantier —</option>' + chs.map(c=>`<option value="${esc(c.id)}">${esc(c.nom)}${c.code?' ('+esc(c.code)+')':''}</option>`).join('');
+  const chauffeurs = new Set();
+  (state.employes||[]).filter(e=>/transport/i.test(e.atelier||'')).forEach(e=>{ const n=((e.prenom||'')+' '+(e.nom||'')).trim(); if (n) chauffeurs.add(n); });
+  const camions = new Set();
+  state.bons_livraison.forEach(x=>{ if (x.chauffeur) chauffeurs.add(x.chauffeur); if (x.camion) camions.add(x.camion); });
+  document.getElementById('dl-bliv-chauffeurs').innerHTML = [...chauffeurs].sort().map(n=>`<option value="${esc(n)}">`).join('');
+  document.getElementById('dl-bliv-camions').innerHTML = [...camions].sort().map(n=>`<option value="${esc(n)}">`).join('');
+  sel.value = b ? b.chantierId : '';
+  document.getElementById('bliv-date').value = b ? b.date : isoLocal(new Date());
+  document.getElementById('bliv-dest').value = b ? (b.destinataire||'') : '';
+  document.getElementById('bliv-ref').value = b ? (b.reference||'') : '';
+  document.getElementById('bliv-chauffeur').value = b ? (b.chauffeur||'') : '';
+  document.getElementById('bliv-camion').value = b ? (b.camion||'') : '';
+  const num = b ? b.numero : genNumeroBLiv();
+  const t = document.getElementById('mbliv-titre'); t.textContent = (b ? 'Bon de livraison (brouillon) — ' : 'Nouveau bon de livraison — ') + num; t.dataset.num = num;
+  majOptionsBLiv();
+  document.getElementById('bliv-lignes').innerHTML = ''; _blivNb = 0;
+  if (b && (b.lignes||[]).length) b.lignes.forEach(l=>ajouterLigneBLiv(l)); else ajouterLigneBLiv();
+  document.getElementById('modal-bliv').classList.add('show');
+}
+function majOptionsBLiv() {
+  _blivOptions = optionsArticlesBLiv(document.getElementById('bliv-chantier').value);
+  document.getElementById('dl-bliv-articles').innerHTML = _blivOptions.map(o=>`<option value="${esc(o.label)}">`).join('');
+}
+function onBLivChantier() {
+  const c = chantierParId(document.getElementById('bliv-chantier').value);
+  const dest = document.getElementById('bliv-dest');
+  if (c) dest.value = [c.nom, c.adresse].filter(Boolean).join('\n');
+  majOptionsBLiv();
+  document.querySelectorAll('#bliv-lignes tr').forEach(tr=>onBLivArticle(tr.id.replace('bliv-l-',''), true));
+}
+function ajouterLigneBLiv(l) {
+  const i = ++_blivNb; const tr = document.createElement('tr'); tr.id = 'bliv-l-'+i;
+  tr.innerHTML = `<td><input type="text" id="bliv-art-${i}" list="dl-bliv-articles" autocomplete="off" placeholder="Article en stock, standard ou libre…" oninput="onBLivArticle(${i})" onchange="onBLivArticle(${i},true)" style="width:100%"/><div id="bliv-info-${i}" style="font-size:10px;margin-top:2px;color:var(--text3)"></div></td>
+    <td><input type="number" id="bliv-qte-${i}" min="0" step="0.01" style="width:100%;text-align:right;font-family:'DM Mono',monospace" oninput="onBLivEmpl(${i})"/></td>
+    <td><input type="text" id="bliv-unite-${i}" style="width:100%" placeholder="U"/></td>
+    <td><select id="bliv-empl-${i}" onchange="onBLivEmpl(${i})" style="width:100%"><option value="">—</option></select></td>
+    <td><button class="btn btn-sm btn-red" type="button" onclick="supprimerLigneBLiv(${i})" title="Retirer cette ligne">✕</button></td>`;
+  document.getElementById('bliv-lignes').appendChild(tr);
+  if (l) {
+    const o = l.source==='stock' ? _blivOptions.find(x=>x.key===l.key) : null;
+    document.getElementById('bliv-art-'+i).value = o ? o.label : (l.source==='catalogue' ? l.designation+' — hors stock' : l.designation);
+    document.getElementById('bliv-qte-'+i).value = l.quantite || '';
+    document.getElementById('bliv-unite-'+i).value = l.unite || '';
+    onBLivArticle(i, true, l.emplacementId);
+  }
+}
+function supprimerLigneBLiv(i) {
+  const tb = document.getElementById('bliv-lignes');
+  if (tb.children.length<=1) { ['bliv-art-','bliv-qte-','bliv-unite-'].forEach(p=>{ const e=document.getElementById(p+i); if (e) e.value=''; }); onBLivArticle(i); return; }
+  document.getElementById('bliv-l-'+i)?.remove();
+}
+function onBLivArticle(i, fin, empVoulu) {
+  const inp = document.getElementById('bliv-art-'+i), sel = document.getElementById('bliv-empl-'+i), info = document.getElementById('bliv-info-'+i), un = document.getElementById('bliv-unite-'+i);
+  if (!inp) return;
+  const o = trouverOptionBLiv(inp.value);
+  inp.dataset.kind = o ? o.kind : (inp.value.trim() ? 'libre' : '');
+  inp.dataset.key = o ? o.key : '';
+  if (o && o.unite && !un.value) un.value = o.unite;
+  if (!o || o.kind!=='stock') {
+    sel.innerHTML = '<option value="">—</option>'; sel.disabled = true;
+    info.style.color = 'var(--text3)';
+    info.textContent = !inp.value.trim() ? '' : (o ? 'Article standard hors stock : pas de sortie de stock' : 'Article libre : pas de sortie de stock');
+    return;
+  }
+  const a = articlesSortables().find(x=>x.key===o.key);
+  sel.disabled = false;
+  const ids = a ? Object.entries(a.parEmpl).filter(([,q])=>q>0.001) : [];
+  sel.innerHTML = (ids.length===1 ? '' : '<option value="">— Choisir —</option>') + ids.map(([id,q])=>`<option value="${esc(id)}">${esc(id?libelleEmplacement(id):'Non localisé')} (${fmtQte(q)} ${esc(a.unite||'')})</option>`).join('');
+  if (empVoulu!==undefined && ids.some(([id])=>id===empVoulu)) sel.value = empVoulu;
+  onBLivEmpl(i);
+}
+function onBLivEmpl(i) {
+  const inp = document.getElementById('bliv-art-'+i), info = document.getElementById('bliv-info-'+i);
+  if (!inp || inp.dataset.kind!=='stock') return;
+  const a = articlesSortables().find(x=>x.key===inp.dataset.key); if (!a) return;
+  const sel = document.getElementById('bliv-empl-'+i), empId = sel.value, q = parseFloat(document.getElementById('bliv-qte-'+i).value)||0;
+  const dispo = a.parEmpl[empId]||0;
+  if (empId!=='' || sel.options.length===1) {
+    const trop = q>dispo+0.001;
+    info.style.color = trop ? 'var(--red)' : 'var(--green)';
+    info.textContent = trop ? '⚠ Seulement '+fmtQte(dispo)+' '+(a.unite||'')+' disponible à cet emplacement' : '📦 sortie du stock à la validation · disponible ici : '+fmtQte(dispo)+' '+(a.unite||'');
+  } else { info.style.color = 'var(--text3)'; info.textContent = '📦 Choisissez l\'emplacement de prélèvement'; }
+}
+function lignesBLivSaisies() {
+  const out = [];
+  document.querySelectorAll('#bliv-lignes tr').forEach(tr=>{
+    const i = tr.id.replace('bliv-l-','');
+    const inp = document.getElementById('bliv-art-'+i);
+    const txt = inp.value.trim(), q = parseFloat(document.getElementById('bliv-qte-'+i).value)||0;
+    if (!txt && !q) return;
+    const kind = inp.dataset.kind || (txt ? 'libre' : '');
+    const o = kind!=='libre' ? trouverOptionBLiv(txt) : null;
+    const a = kind==='stock' ? articlesSortables().find(x=>x.key===inp.dataset.key) : null;
+    out.push({ txt, quantite:q, unite: document.getElementById('bliv-unite-'+i).value.trim(), source: kind, key: inp.dataset.key||'',
+      designation: o ? o.designation : txt, emplacementId: document.getElementById('bliv-empl-'+i).value, article: a,
+      type: a ? a.type : '', articleId: a ? (a.articleId||'') : '', articleChantierId: a ? (a.chantierId||'') : '' });
+  });
+  return out;
+}
+async function saveBLiv(valider) {
+  if (_blivEnvoi) return;
+  const chantierId = document.getElementById('bliv-chantier').value;
+  const c = chantierParId(chantierId);
+  if (!c) { alert('Choisissez le chantier.'); return; }
+  const date = document.getElementById('bliv-date').value;
+  if (!date) { alert('La date est obligatoire.'); return; }
+  const lignes = lignesBLivSaisies();
+  if (!lignes.length) { alert('Ajoutez au moins un article avec sa quantité.'); return; }
+  for (const l of lignes) {
+    if (!l.designation) { alert('Une ligne n\'a pas de désignation.'); return; }
+    if (l.quantite<=0) { alert('Quantité invalide pour « '+l.designation+' ».'); return; }
+    if (valider && l.source==='stock') {
+      if (!l.article) { if (!confirm('« '+l.designation+' » n\'est plus en stock. Le livrer quand même, sans sortie de stock ?')) return; l.source='libre'; continue; }
+      if (!l.emplacementId && Object.keys(l.article.parEmpl).filter(k=>l.article.parEmpl[k]>0.001).length>1) { alert('Choisissez l\'emplacement de prélèvement pour « '+l.designation+' ».'); return; }
+      if (!l.emplacementId) l.emplacementId = Object.keys(l.article.parEmpl)[0] || '';
+    }
+  }
+  if (valider) {
+    const cumul = {};
+    for (const l of lignes.filter(x=>x.source==='stock' && x.article)) {
+      const k = l.key+'|'+l.emplacementId; cumul[k] = (cumul[k]||0)+l.quantite;
+      const dispo = l.article.parEmpl[l.emplacementId]||0;
+      if (cumul[k]>dispo+0.001 && !confirm('« '+l.designation+' » : seulement '+fmtQte(dispo)+' '+(l.article.unite||'')+' disponible à cet emplacement pour '+fmtQte(cumul[k])+' livré(s). Valider quand même (le stock sera mis à zéro) ?')) return;
+    }
+  }
+  let b = _blivEdit ? state.bons_livraison.find(x=>x.id===_blivEdit) : null;
+  let numero = document.getElementById('mbliv-titre').dataset.num || genNumeroBLiv();
+  if (!b && state.bons_livraison.some(x=>x.numero===numero)) numero = genNumeroBLiv();   // numéro pris entre-temps (autre poste)
+  const donnees = {
+    numero, date, chantierId, chantierNom: c.nom,
+    destinataire: document.getElementById('bliv-dest').value.trim(),
+    reference: document.getElementById('bliv-ref').value.trim(),
+    chauffeur: document.getElementById('bliv-chauffeur').value.trim(),
+    camion: document.getElementById('bliv-camion').value.trim(),
+    lignes: lignes.map(l=>({ designation:l.designation, quantite:l.quantite, unite:l.unite, source:l.source, key:l.key, type:l.type, articleId:l.articleId, articleChantierId:l.articleChantierId, emplacementId: l.source==='stock' ? l.emplacementId : '' })),
+  };
+  if (!b) { b = { id: uid(), statut:'brouillon', creePar: (_user && (_user.nom||_user.login)) || '', created_at: new Date().toISOString(), open:false }; state.bons_livraison.unshift(b); }
+  Object.assign(b, donnees);
+  if (valider) validerStockBLiv(b, lignes);
+  closeModal('modal-bliv');
+  await enregistrerBLiv(b, valider);
+}
+// Sortie du stock des lignes 📦 (une seule fois : à la validation)
+function validerStockBLiv(b, lignesSaisies) {
+  (b.lignes||[]).forEach((l,k)=>{
+    l.sortieStock = 0;
+    if (l.source!=='stock') return;
+    const a = (lignesSaisies && lignesSaisies[k] && lignesSaisies[k].article) || articlesSortables().find(x=>x.key===l.key);
+    if (!a) return;
+    // photo du lot (pour pouvoir le recréer à l'identique si le BL est annulé et que le lot a été vidé entre-temps)
+    const lot = state.stock_mp.find(x=>lotCorrespondSortie(x,a) && (x.emplacementId||'')===(l.emplacementId||''));
+    if (lot) l.lotRef = { designation: lot.designation, unite: lot.unite||'', type: lot.type||'standard', articleId: lot.articleId||'', chantier_id: lot.chantier_id||'', chantier_nom: lot.chantier_nom||'', fourn_id: lot.fourn_id||'', fourn_nom: lot.fourn_nom||'', cde_num: lot.cde_num||'' };
+    l.sortieStock = debiterStockSortie(a, l.emplacementId||'', l.quantite);
+  });
+  b.statut = 'valide';
+  b.validePar = (_user && (_user.nom||_user.login)) || '';
+  b.valide_at = new Date().toISOString();
+}
+async function enregistrerBLiv(b, imprimer) {
+  renderLivraisons(); try { renderStock(); renderArticles(); renderReappro(); } catch(e) {}
+  _blivEnvoi = true;
+  let ok = false;
+  try { await saveData(); const r = _dernierRetour; ok = (r && Array.isArray(r.bons_livraison_ids)) ? r.bons_livraison_ids.indexOf(b.id)>=0 : !_saveEchec; }
+  finally { _blivEnvoi = false; }
+  if (ok) toast('✅ '+b.numero+(b.statut==='valide' ? ' validé — stock mis à jour' : ' enregistré (brouillon)')+_txtDuree());
+  else alert('⚠ Le bon de livraison '+b.numero+' n\'est PAS encore enregistré sur le serveur.\n\nMotif : '+(_saveErreur||'non confirmé')+'\n\nIl est conservé dans cette page, qui réessaie toute seule. Ne fermez pas la page avant le message de confirmation.');
+  if (imprimer) openPrintBLiv(b.id);
+}
+// Depuis la liste : valider un brouillon tel qu'il a été enregistré
+async function validerBLiv(id) {
+  const b = state.bons_livraison.find(x=>x.id===id); if (!b || b.statut!=='brouillon') return;
+  const manque = (b.lignes||[]).filter(l=>l.source==='stock' && !articlesSortables().some(x=>x.key===l.key));
+  if (manque.length && !confirm('Plus en stock : '+manque.map(l=>l.designation).join(', ')+'.\nCes lignes seront livrées sans sortie de stock. Continuer ?')) return;
+  if (!confirm('Valider '+b.numero+' et sortir les articles 📦 du stock ?')) return;
+  validerStockBLiv(b, null);
+  await enregistrerBLiv(b, true);
+}
+// Annulation d'un BL validé : les quantités sorties reviennent en stock, à l'emplacement de prélèvement
+function remettreEnStockBLiv(b) {
+  let n = 0;
+  (b.lignes||[]).forEach(l=>{
+    const q = Number(l.sortieStock)||0;
+    if (l.source!=='stock' || q<=0.001 || l.retourStock) return;
+    const ref = l.lotRef || { designation:l.designation, unite:l.unite||'', type:l.type||'standard', articleId:l.articleId||'', chantier_id:l.articleChantierId||'', chantier_nom:'' };
+    const e = { type: ref.type==='temporaire' ? 'temporaire' : 'standard', articleId: ref.articleId, designation: ref.designation, chantierId: ref.chantier_id };
+    const ex = state.stock_mp.find(x=>lotCorrespondSortie(x,e) && (x.emplacementId||'')===(l.emplacementId||''));
+    if (ex) ex.quantite = (Number(ex.quantite)||0) + q;
+    else state.stock_mp.push({ id: uid(), designation: ref.designation, quantite: q, unite: ref.unite||l.unite||'', emplacementId: l.emplacementId||'', articleId: ref.articleId||'',
+      type: e.type, fourn_id: ref.fourn_id||'', fourn_nom: ref.fourn_nom||'', cde_num: ref.cde_num||'',
+      chantier_id: e.type==='temporaire' ? (ref.chantier_id||'') : '', chantier_nom: e.type==='temporaire' ? (ref.chantier_nom||'') : '',
+      statut: 'en_stock', entree: isoLocal(new Date()), created_at: new Date().toISOString(), origine: 'Annulation '+b.numero });
+    l.retourStock = q; n++;
+  });
+  return n;
+}
+async function annulerBLiv(id) {
+  const b = state.bons_livraison.find(x=>x.id===id); if (!b) return;
+  const aRemettre = (b.lignes||[]).filter(l=>l.source==='stock' && (Number(l.sortieStock)||0)>0.001);
+  const msg = b.statut==='valide'
+    ? 'Annuler '+b.numero+' ?' + (aRemettre.length ? '\n\nLes articles sortis seront remis en stock à leur emplacement :\n' + aRemettre.map(l=>'• '+l.designation+' : '+fmtQte(l.sortieStock)+' '+(l.unite||'')+' → '+libelleEmplacement(l.emplacementId)).join('\n') : '')
+    : 'Annuler le brouillon '+b.numero+' ?';
+  if (!confirm(msg)) return;
+  if (b.statut==='valide') { const n = remettreEnStockBLiv(b); if (n) { try { renderStock(); renderArticles(); renderReappro(); } catch(e) {} } }
+  b.statut = 'annule'; b.annulePar = (_user && (_user.nom||_user.login)) || ''; b.annule_at = new Date().toISOString();
+  await enregistrerBLiv(b, false);
+}
+function toggleBLiv(id) { const b = state.bons_livraison.find(x=>x.id===id); if (b) { b.open = !b.open; renderLivraisons(); } }
+function renderLivraisons() {
+  const elL = document.getElementById('bliv-list'); if (!elL) return;
+  const all = state.bons_livraison||[];
+  const selC = document.getElementById('bliv-fil-chantier'), vc = selC.value;
+  const chs = new Map(); all.forEach(b=>{ if (b.chantierId) chs.set(b.chantierId, b.chantierNom||b.chantierId); });
+  selC.innerHTML = '<option value="">Tous chantiers</option>' + [...chs.entries()].sort((a,b)=>String(a[1]).localeCompare(String(b[1]),'fr')).map(([id,n])=>`<option value="${esc(id)}">${esc(n)}</option>`).join('');
+  if (chs.has(vc)) selC.value = vc;
+  const st = document.getElementById('bliv-fil-statut').value, q = recepNorm(document.getElementById('bliv-search').value);
+  const recs = all.filter(b=>{
+    if (st && b.statut!==st) return false;
+    if (selC.value && b.chantierId!==selC.value) return false;
+    if (q && !recepNorm([b.numero,b.chantierNom,b.reference,b.chauffeur,b.camion,b.destinataire,...(b.lignes||[]).map(l=>l.designation)].join(' ')).includes(q)) return false;
+    return true;
+  }).sort((a,b)=>String(b.numero).localeCompare(String(a.numero),'fr',{numeric:true}));
+  const nb = s => all.filter(b=>b.statut===s).length;
+  document.getElementById('bliv-metrics').innerHTML = `
+    <div class="metric"><div class="metric-k">Bons de livraison</div><div class="metric-v">${all.filter(b=>b.statut!=='annule').length}</div></div>
+    <div class="metric"><div class="metric-k">Brouillons</div><div class="metric-v" style="color:var(--orange)">${nb('brouillon')}</div></div>
+    <div class="metric"><div class="metric-k">Validés</div><div class="metric-v" style="color:var(--green)">${nb('valide')}</div></div>
+    <div class="metric"><div class="metric-k">Prochain n°</div><div class="metric-v" style="font-size:16px">${genNumeroBLiv()}</div></div>`;
+  if (!state._blivServeur && state._chargeOk) { elL.innerHTML = '<div class="info-box" style="color:var(--red)">⚠ Le serveur (Apps Script) n\'est pas encore à jour : publiez la nouvelle version de Code.gs, puis rechargez la page (Ctrl+F5).</div>'; return; }
+  if (!recs.length) { elL.innerHTML = '<div style="padding:2rem;text-align:center;color:var(--text3)">'+(all.length?'Aucun bon de livraison ne correspond.':'Aucun bon de livraison. Cliquez sur « + Nouveau bon de livraison ».')+'</div>'; return; }
+  const badge = s => s==='valide' ? '<span class="badge badge-green">Validé</span>' : s==='annule' ? '<span class="badge badge-gray">Annulé</span>' : '<span class="badge badge-orange">Brouillon</span>';
+  elL.innerHTML = `<div class="table-wrap" style="margin-bottom:24px"><table class="stock-table">
+    <thead><tr><th style="width:26px"></th><th>N° BL</th><th>Statut</th><th>Date</th><th>Chantier</th><th>Référence</th><th>Chauffeur / camion</th><th>Articles</th><th class="no-print"></th></tr></thead>
+    <tbody>${recs.map(b=>{
+      const lg = b.lignes||[];
+      const resume = lg.slice(0,2).map(l=>esc(l.designation)+' ('+fmtQte(l.quantite)+' '+esc(l.unite||'')+')').join(', ') + (lg.length>2 ? ' <span style="color:var(--text3)">+ '+(lg.length-2)+' autre(s)</span>' : '');
+      const actions = b.statut==='brouillon'
+        ? `<button class="btn btn-sm rw" onclick="openEditBLiv('${b.id}')">✎ Modifier</button> <button class="btn btn-sm btn-primary rw" onclick="validerBLiv('${b.id}')">✓ Valider + imprimer</button> <button class="btn btn-sm rw" title="Annuler ce brouillon" onclick="annulerBLiv('${b.id}')">✕</button>`
+        : `<button class="btn btn-sm" onclick="openPrintBLiv('${b.id}')">🖨 BL</button>${b.statut==='valide'?` <button class="btn btn-sm rw" title="Annuler ce BL" onclick="annulerBLiv('${b.id}')">✕</button>`:''}`;
+      let h = `<tr style="cursor:pointer${b.statut==='annule'?';opacity:.55':''}" onclick="toggleBLiv('${b.id}')">
+        <td><span class="chevron${b.open?' open':''}">▶</span></td>
+        <td class="num-cde">${esc(b.numero)}</td>
+        <td>${badge(b.statut)}</td>
+        <td><span class="dp dp-blue">${fmtDate(b.date)}</span></td>
+        <td style="font-weight:600">${esc(b.chantierNom||'—')}</td>
+        <td>${esc(b.reference||'—')}</td>
+        <td style="font-size:12px">${esc(b.chauffeur||'—')}${b.camion?' · '+esc(b.camion):''}</td>
+        <td style="color:var(--text2);font-size:12px">${resume||'—'}</td>
+        <td class="no-print" style="text-align:right;white-space:nowrap" onclick="event.stopPropagation()">${actions}</td>
+      </tr>`;
+      if (b.open) h += `<tr><td></td><td colspan="8" style="background:var(--bg2,#faf9f6);padding:8px 12px">
+        <table class="lignes-table" style="width:100%">
+          <thead><tr><th>Désignation</th><th style="text-align:right">Quantité</th><th>Origine</th></tr></thead>
+          <tbody>${lg.map(l=>`<tr><td style="font-weight:500">${esc(l.designation)}</td><td class="r">${fmtQte(l.quantite)} ${esc(l.unite||'')}</td>
+            <td style="font-size:12px">${l.source==='stock' ? '📦 stock · '+esc(libelleEmplacement(l.emplacementId))+(b.statut==='valide'?' — sorti : '+fmtQte(l.sortieStock||0):(b.statut==='annule'?(l.retourStock?' — remis en stock : '+fmtQte(l.retourStock):' — aucun mouvement'):' — sortie à la validation')) : (l.source==='catalogue'?'Article standard hors stock':'Article libre')}</td></tr>`).join('')}</tbody>
+        </table>
+        <div style="font-size:11px;color:var(--text3);margin-top:6px">Créé par ${esc(b.creePar||'—')} le ${esc(fmtHeureFR(b.created_at))}${b.valide_at?' · validé par '+esc(b.validePar||'—')+' le '+esc(fmtHeureFR(b.valide_at)):''}${b.annule_at?' · annulé par '+esc(b.annulePar||'—')+' le '+esc(fmtHeureFR(b.annule_at)):''}</div></td></tr>`;
+      return h;
+    }).join('')}</tbody>
+  </table></div>`;
+}
+function openPrintBLiv(id) {
+  const b = state.bons_livraison.find(x=>x.id===id); if (!b) return;
+  document.getElementById('mpbliv-title').textContent = 'Bon de livraison — '+b.numero;
+  document.getElementById('mpbliv-body').innerHTML = buildPrintBLiv(b);
+  document.getElementById('modal-print-bliv').classList.add('show');
+}
+// Mise en page du modèle « BON DE LIVRAISON » Rousseau
+function buildPrintBLiv(b) {
+  const logo = logoEntreprise();
+  const lg = b.lignes||[];
+  const vides = Math.max(0, 18 - lg.length);
+  const dest = String(b.destinataire||b.chantierNom||'').split('\n').map(x=>esc(x)).join('<br>');
+  const ligneInfo = (lib, v) => `<div style="display:flex;gap:8px;margin:3px 0;font-size:12px"><span style="font-weight:700;text-decoration:underline;min-width:78px">${lib}</span><span>${esc(v||'')}</span></div>`;
+  return `<div class="bl-print-wrap" style="font-family:Arial,sans-serif;color:#000">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #1A4F8A;padding-bottom:8px">
+      <div>
+        ${logo?`<img src="${logo}" alt="Rousseau" style="height:58px;display:block;margin-bottom:4px"/>`:'<div style="font-size:18px;font-weight:800;color:#1A4F8A">ROUSSEAU</div>'}
+        <div style="font-size:10px;line-height:1.4">9 Chemin du Tour du Bois<br>49770 Longuenée-en-Anjou<br>Tél : 02 41 31 12 20</div>
+      </div>
+      <div style="text-align:right;font-size:11px;color:#1A4F8A;font-weight:700">www.rousseausa.fr</div>
+    </div>
+    <div style="display:flex;justify-content:space-between;align-items:baseline;margin:12px 0 10px">
+      <div style="font-size:11px">Date : <b>${fmtDate(b.date)}</b></div>
+      <div style="font-size:22px;font-weight:800;letter-spacing:.03em">BON DE LIVRAISON</div>
+      <div style="font-size:15px;font-weight:800;font-family:monospace">${esc(b.numero)}</div>
+    </div>
+    <div class="bl-print-grid" style="gap:18px">
+      <div><div style="font-weight:800;font-size:12px;margin-bottom:3px">EXPÉDITEUR :</div>
+        <div class="bl-print-box" style="text-align:center;font-size:11.5px;border-radius:6px;min-height:58px">${BLIV_EXPEDITEUR.map(esc).join('<br>')}</div></div>
+      <div><div style="font-weight:800;font-size:12px;margin-bottom:3px">DESTINATAIRE :</div>
+        <div class="bl-print-box" style="text-align:center;font-size:11.5px;border-radius:6px;min-height:58px">${dest||'&nbsp;'}</div></div>
+    </div>
+    <div style="margin:10px 0 12px 8px">
+      ${ligneInfo('Chauffeur :', b.chauffeur)}${ligneInfo('Camion :', b.camion)}${ligneInfo('Référence :', b.reference)}
+    </div>
+    <table class="bl-lignes" style="border:1.5px solid #333">
+      <thead><tr><th style="background:#e6e6e6;font-size:11.5px;padding:6px 10px;border:1px solid #333">Désignation</th><th style="background:#e6e6e6;font-size:11.5px;padding:6px 10px;width:130px;text-align:right;border:1px solid #333">Quantité</th></tr></thead>
+      <tbody>${lg.map(l=>`<tr><td style="border-left:1px solid #333;border-right:1px solid #333;border-top:none;border-bottom:1px dotted #bbb;font-size:12px">${esc(l.designation)}</td><td class="r" style="border-right:1px solid #333;border-top:none;border-bottom:1px dotted #bbb;font-size:12px">${fmtQte(l.quantite)} ${esc(l.unite||'')}</td></tr>`).join('')}
+      ${Array.from({length:vides}).map(()=>`<tr><td style="border-left:1px solid #333;border-right:1px solid #333;border-top:none;border-bottom:1px dotted #ddd;height:18px">&nbsp;</td><td style="border-right:1px solid #333;border-top:none;border-bottom:1px dotted #ddd"></td></tr>`).join('')}</tbody>
+    </table>
+    <div class="bl-sigs" style="gap:24px;margin-top:14px">
+      <div><div style="font-weight:800;font-size:11.5px;margin-bottom:3px">Signature de l'expéditeur :</div><div class="bl-sig-box" style="border-radius:6px;min-height:70px"></div></div>
+      <div><div style="font-weight:800;font-size:11.5px;margin-bottom:3px">Signature du client :</div><div class="bl-sig-box" style="border-radius:6px;min-height:70px"></div></div>
+    </div>
+    <div style="font-size:8.5px;color:#444;margin-top:14px;border-top:1px solid #999;padding-top:5px;text-align:center;line-height:1.5">
+      Rousseau SAS - 9, chemin du tour du bois - Le Plessis Macé - 49770 LONGUENEE EN ANJOU - 02 41 31 12 20 - contact@rousseausa.fr<br>
+      SIRET 302 004 460 00010 - RCS Angers 302 004 460 - TVA Intra. FR 24 302 004 460 - Capital : 121 080€
+    </div>
+  </div>`;
+}
+
+// ═══ HISTORIQUE DES MOUVEMENTS DE STOCK ═══════════════════════════════════
+// Reconstitué à partir des documents existants (rien de plus à saisir) ; les entrées / suppressions manuelles sont tracées
+// dans corrections_stock avec un champ « nature » (entree / suppression).
+let _stockVue = 'stock', _mvtFiltreArticle = '';
+function stockVue(v) {
+  _stockVue = v;
+  document.getElementById('st-bloc-stock').style.display = v==='stock' ? '' : 'none';
+  document.getElementById('st-bloc-mvt').style.display = v==='mvt' ? '' : 'none';
+  ['stock','mvt'].forEach(x=>{ const b=document.getElementById('stv-'+x); if (b) { b.style.background = x===v ? 'var(--blue)' : ''; b.style.color = x===v ? '#fff' : ''; } });
+  if (v==='mvt') renderMouvements(); else renderStock();
+}
+// Ouvre l'historique filtré sur un article (depuis la Base articles, le stock…)
+function voirMouvementsArticle(designation) {
+  showTab('stock'); allerEcran('stock');
+  document.getElementById('mvt-search').value = designation; document.getElementById('mvt-periode').value = '';
+  stockVue('mvt');
+}
+function tracerMouvementManuel(nature, x) {
+  const q = Number(x.quantite)||0; if (q<=0) return;
+  state.corrections_stock.unshift({ id: uid(), nature, date: isoLocal(new Date()), designation: x.designation, articleId: x.articleId||'', emplacementId: x.emplacementId||'',
+    ecart: nature==='entree' ? q : -q, unite: x.unite||'', chantier_nom: x.chantier_nom||'', commentaire: x.cde_num ? 'CDE '+x.cde_num : '',
+    par: (_user && (_user.nom||_user.login)) || '', created_at: new Date().toISOString() });
+}
+function mouvementsStock() {
+  const m = [];
+  const push = o => m.push(Object.assign({ date:'', ts:'', type:'', lib:'', designation:'', quantite:0, unite:'', emplacementId:'', chantier:'', doc:'', par:'', detail:'' }, o));
+  (state.receptions||[]).forEach(r=>(r.lignes||[]).forEach(l=>{
+    const rep = (l.repartition||[]).filter(x=>(Number(x.quantite)||0)>0);
+    rep.forEach(x=>push({ date:r.blDate||r.date, ts:r.created_at, type:'reception', lib:'Réception', designation:l.desc||l.designation||'', quantite:+Number(x.quantite), unite:l.unite||'', emplacementId:x.emplacementId||'', doc:recepNumero(r), par:r.misEnStockPar||r.creePar||'', detail:(r.fournNom||'')+(r.cdeNum?' · '+r.cdeNum:'') }));
+  }));
+  (state.sorties||[]).forEach(x=>(x.lignes||[]).forEach(l=>push({ date:x.date, ts:x.created_at, type:'sortie', lib:'Bon de sortie', designation:l.designation, quantite:-Number(l.quantite||0), unite:l.unite||'', emplacementId:l.emplacementId||'', chantier:x.chantierNom||'', doc:sortieNumero(x), par:x.demandeur||x.creePar||'', detail:x.creePar&&x.demandeur?'édité par '+x.creePar:'' })));
+  (state.bons_livraison||[]).forEach(b=>(b.lignes||[]).forEach(l=>{
+    if (l.source!=='stock') return;
+    if ((Number(l.sortieStock)||0)>0) push({ date:b.date, ts:b.valide_at||b.created_at, type:'bl', lib:'Bon de livraison', designation:l.designation, quantite:-Number(l.sortieStock), unite:l.unite||'', emplacementId:l.emplacementId||'', chantier:b.chantierNom||'', doc:b.numero, par:b.validePar||b.creePar||'', detail:b.chauffeur?'chauffeur '+b.chauffeur:'' });
+    if ((Number(l.retourStock)||0)>0) push({ date:(b.annule_at||'').slice(0,10)||b.date, ts:b.annule_at||'', type:'bl', lib:'Retour (BL annulé)', designation:l.designation, quantite:+Number(l.retourStock), unite:l.unite||'', emplacementId:l.emplacementId||'', chantier:b.chantierNom||'', doc:b.numero, par:b.annulePar||'', detail:'annulation du BL' });
+  }));
+  (state.transferts||[]).forEach(t=>{
+    push({ date:t.date, ts:t.created_at, type:'transfert', lib:'Transfert (départ)', designation:t.designation, quantite:-Number(t.quantite||0), emplacementId:t.emplacementSourceId||'', doc:'', detail:'vers '+libelleEmplacement(t.emplacementDestId)+(t.note?' · '+t.note:'') });
+    push({ date:t.date, ts:t.created_at, type:'transfert', lib:'Transfert (arrivée)', designation:t.designation, quantite:+Number(t.quantite||0), emplacementId:t.emplacementDestId||'', doc:'', detail:'depuis '+libelleEmplacement(t.emplacementSourceId)+(t.note?' · '+t.note:'') });
+  });
+  (state.corrections_stock||[]).forEach(c=>{
+    const e = Number(c.ecart)||0; if (Math.abs(e)<0.0001) return;
+    const lib = c.nature==='entree' ? 'Entrée manuelle' : c.nature==='suppression' ? 'Suppression manuelle' : 'Correction inventaire';
+    push({ date:c.date, ts:c.created_at, type: c.nature ? 'manuel' : 'correction', lib, designation:c.designation, quantite:e, unite:c.unite||'', emplacementId:c.emplacementId||'', chantier:c.chantier_nom||'', par:c.par||'',
+      detail: c.nature ? (c.commentaire||'') : fmtQte(c.avant)+' → '+fmtQte(c.apres)+(c.commentaire?' · '+c.commentaire:'') });
+  });
+  (state.rebuts||[]).forEach(r=>push({ date:r.date, ts:r.created_at, type:'rebut', lib:'Mise au rebut', designation:r.designation, quantite:-Number(r.quantite||0), emplacementId:r.emplacementId||'', detail:r.motif||'' }));
+  return m.sort((a,b)=>String(b.date).localeCompare(String(a.date)) || String(b.ts).localeCompare(String(a.ts)));
+}
+function mouvementsFiltres() {
+  const q = recepNorm(document.getElementById('mvt-search').value), ty = document.getElementById('mvt-type').value;
+  const per = document.getElementById('mvt-periode').value, emp = document.getElementById('mvt-empl').value;
+  let depuis = ''; if (per) { const d = new Date(); d.setDate(d.getDate()-parseInt(per,10)); depuis = isoLocal(d); }
+  const empSet = emp ? emplacementEtDescendants_(emp) : null;
+  return mouvementsStock().filter(x=>{
+    if (depuis && String(x.date) < depuis) return false;
+    if (ty==='+' && x.quantite<=0) return false;
+    if (ty==='-' && x.quantite>=0) return false;
+    if (ty && ty!=='+' && ty!=='-' && x.type!==ty) return false;
+    if (empSet && !empSet.has(x.emplacementId)) return false;
+    if (q && !recepNorm([x.designation,x.doc,x.chantier,x.par,x.detail,x.lib].join(' ')).includes(q)) return false;
+    return true;
+  });
+}
+function renderMouvements() {
+  const tb = document.getElementById('mvt-tbody'); if (!tb) return;
+  const sel = document.getElementById('mvt-empl'), v = sel.value;
+  sel.innerHTML = '<option value="">Tous emplacements</option>' + (state.emplacements||[]).slice().sort((a,b)=>libelleEmplacement(a.id).localeCompare(libelleEmplacement(b.id),'fr')).map(e=>`<option value="${esc(e.id)}">${esc(libelleEmplacement(e.id))}</option>`).join('');
+  sel.value = v;
+  const L = mouvementsFiltres();
+  const nbE = L.filter(x=>x.quantite>0).length, nbS = L.filter(x=>x.quantite<0).length;
+  const arts = new Set(L.map(x=>normaliserDesignation(x.designation)));
+  // Une seule désignation filtrée : solde net de la période
+  const net = arts.size===1 ? L.reduce((s,x)=>s+x.quantite,0) : null;
+  document.getElementById('mvt-metrics').innerHTML = `
+    <div class="metric"><div class="metric-k">Mouvements</div><div class="metric-v">${L.length}</div></div>
+    <div class="metric"><div class="metric-k">Entrées</div><div class="metric-v" style="color:var(--green)">${nbE}</div></div>
+    <div class="metric"><div class="metric-k">Sorties</div><div class="metric-v" style="color:var(--red)">${nbS}</div></div>
+    <div class="metric"><div class="metric-k">${net===null?'Articles concernés':'Solde net de la période'}</div><div class="metric-v">${net===null?arts.size:(net>0?'+':'')+fmtQte(net)+' '+esc(L[0]?.unite||'')}</div></div>`;
+  if (!L.length) { tb.innerHTML = '<tr><td colspan="8" style="padding:2rem;text-align:center;color:var(--text3)">Aucun mouvement sur cette sélection.</td></tr>'; return; }
+  const couleur = { reception:'badge-green', sortie:'badge-orange', bl:'badge-blue', transfert:'badge-purple', correction:'badge-teal', rebut:'badge-red', manuel:'badge-gray' };
+  tb.innerHTML = L.slice(0,1000).map(x=>`<tr>
+    <td style="white-space:nowrap">${fmtDate(x.date)}</td>
+    <td><span class="badge ${couleur[x.type]||'badge-gray'}">${esc(x.lib)}</span></td>
+    <td style="font-weight:500"><a href="#" onclick="document.getElementById('mvt-search').value=this.textContent;renderMouvements();return false" style="color:inherit;text-decoration:none" title="Voir uniquement cet article">${esc(x.designation)}</a></td>
+    <td style="text-align:right;font-family:'DM Mono',monospace;font-weight:700;color:${x.quantite>0?'var(--green)':'var(--red)'};white-space:nowrap">${x.quantite>0?'+':'−'}${fmtQte(Math.abs(x.quantite))} ${esc(x.unite||'')}</td>
+    <td style="font-size:12px">${esc(x.emplacementId?libelleEmplacement(x.emplacementId):'—')}</td>
+    <td style="font-size:12px">${esc(x.chantier||'—')}</td>
+    <td style="font-family:'DM Mono',monospace;font-size:12px">${esc(x.doc||'—')}</td>
+    <td style="font-size:12px;color:var(--text2)">${esc([x.par,x.detail].filter(Boolean).join(' · ')||'—')}</td>
+  </tr>`).join('') + (L.length>1000 ? `<tr><td colspan="8" style="text-align:center;color:var(--text3);font-size:12px">… ${L.length-1000} mouvement(s) de plus : affinez la recherche ou exportez en CSV.</td></tr>` : '');
+}
+function exporterMouvementsCSV() {
+  const L = mouvementsFiltres();
+  const c = v => '"' + String(v===undefined||v===null?'':v).replace(/"/g,'""') + '"';
+  const lignes = [['Date','Mouvement','Article','Quantité','Unité','Emplacement','Chantier','Document','Par','Détail'].map(c).join(';')]
+    .concat(L.map(x=>[x.date, x.lib, x.designation, String(x.quantite).replace('.',','), x.unite, x.emplacementId?libelleEmplacement(x.emplacementId):'', x.chantier, x.doc, x.par, x.detail].map(c).join(';')));
+  const blob = new Blob(['﻿'+lignes.join('\r\n')], {type:'text/csv;charset=utf-8'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'mouvements_stock_'+isoLocal(new Date())+'.csv'; a.click();
 }
 // ═══ DÉMARRAGE ════════════════════════════════════════════════════════════
 init();
