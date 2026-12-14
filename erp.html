@@ -1655,7 +1655,9 @@ function fmtDate(s){if(!s)return'';try{
   s=String(s).trim();
   if(/^\d{2}\/\d{2}\/\d{4}$/.test(s))return s;
   if(/^\d{4}-\d{2}-\d{2}$/.test(s)){const[y,m,d]=s.split('-');return`${d}/${m}/${y}`;}
-  // Handle Date object strings like "Tue Jun 16 2026 00:00:00 GMT+0200..."
+  // Handle Date object strings like "Tue Jun 16 2026 00:00:00 GMT+0200 (heure d'été…)" — lu explicitement (certains navigateurs donnaient l'an 2001)
+  const mo=s.match(/^[A-Za-z]{3}\s+([A-Za-z]{3})\s+(\d{1,2})\s+(\d{4})/);
+  if(mo){const M={jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12}[mo[1].toLowerCase()];if(M)return String(mo[2]).padStart(2,'0')+'/'+String(M).padStart(2,'0')+'/'+mo[3];}
   const dt=new Date(s);
   if(!isNaN(dt.getTime())){
     return String(dt.getDate()).padStart(2,'0')+'/'+String(dt.getMonth()+1).padStart(2,'0')+'/'+dt.getFullYear();
@@ -4032,7 +4034,7 @@ function renderTrRow(tr,nbPh,arts,ofs_prod){
   if(o && ofs_prod.length) {
     ofsHtml = ofs_prod.map(of=>{
       const ofDate = of.date_fin_prod ? (String(of.date_fin_prod).length>10 ? String(of.date_fin_prod).slice(0,10) : String(of.date_fin_prod)) : '';
-      const ofStatut = of.statut==='termine'?'termine':of.statut==='en_cours'?'en_cours':'planifie';
+      const ofStatut = (of.statut==='termine'||of.statut==='produit'||of.statut==='livre')?'termine':of.statut==='en_cours'?'en_cours':'planifie';
       const ofSc = statutConfig[ofStatut];
       const ofId = of.id||of.of_id||'';
       return `<tr class="row-article" style="background:#FAFAF8">
@@ -4055,9 +4057,7 @@ function renderTrRow(tr,nbPh,arts,ofs_prod){
           ${of.date_production ? `<span style="color:var(--green);font-size:10px">✓ ${fmtDate(of.date_production)}</span>` : ''}
         </td>
         <td style="font-size:11px">
-          <button class="statut-btn" onclick="openStatutMenu('of','${ofId}','${ofStatut}',event)" title="Changer le statut de l'OF">
-            <span style="background:${ofSc.bg};color:${ofSc.color};border:1px solid ${ofSc.border};border-radius:4px;padding:1px 6px;font-size:10px;font-weight:600">${ofSc.icon} ${ofSc.label} ▾</span>
-          </button>
+          <span title="Statut de l'OF repris du Planning Production (case ✅ Terminé de la ligne). Pour déclarer la tranche terminée ou livrée, utilisez la colonne « Prod / Livré » de la ligne de la tranche." style="background:${ofSc.bg};color:${ofSc.color};border:1px solid ${ofSc.border};border-radius:4px;padding:1px 6px;font-size:10px;font-weight:600;cursor:help">${ofSc.icon} ${ofSc.label}</span>
         </td>
         <td></td>
       </tr>`;
