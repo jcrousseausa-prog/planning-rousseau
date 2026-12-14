@@ -720,7 +720,7 @@ td[data-c="ass"],td[data-c="equ"],td[data-c="tai"]{padding-left:2px!important;pa
     </select>
     <select class="btn" id="pg-filtre-statut" onchange="renderPlanningGlobal()">
       <option value="">Tous statuts CTVX</option>
-      <option value="retard">⚠ CTVX dépassée</option>
+      <option value="retard">⚠ En retard sur la CTVX</option>
       <option value="urgent">⏱ Urgent (&lt;7j)</option>
       <option value="ok">✓ OK</option>
       <option value="vide">Sans date CTVX</option>
@@ -9140,7 +9140,7 @@ function renderPlanningGlobal(){
       const dateDebutProd = datesProd.length ? datesProd.sort()[0] : null;
       const dateCTVX = tr.ctvx || (datesCTVX.length ? datesCTVX.sort()[0] : null);
 
-      // Calcul statut CTVX
+      // Calcul statut CTVX (recalculé plus bas avec la fin de prod quand la tranche est planifiée)
       let statutCTVX = 'vide';
       let joursRestants = null;
       if(dateCTVX) {
@@ -9152,25 +9152,22 @@ function renderPlanningGlobal(){
         else statutCTVX='ok';
       }
 
-      // Filtres
-      if(filtStatut && statutCTVX!==filtStatut) return;
-
-      // Avancement moyen
-      const av = arts.length ? Math.round(arts.reduce((s,a)=>s+(+a.avancement||0),0)/arts.length) : 0;
-
       // Recherche texte
       if(q && !ch.nom.toLowerCase().includes(q) && !tr.nom.toLowerCase().includes(q)) return;
 
-      // Récupérer date_debut depuis suivi_prod
-      const ofsProd = (state.suivi_prod||[]).filter(o=>{
-        const norm = s=>String(s||'').trim().toLowerCase().replace(/\s*-\s*/g,'-');
-        return norm(o.tranche)===norm(tr.nom);
-      });
-      const datesDebut = ofsProd.map(o=>o.date_debut).filter(d=>d&&/^\d{4}-\d{2}-\d{2}$/.test(d));
-      const dateDebut = datesDebut.length ? datesDebut.sort()[0] : null;
-
-      // Atelier(s) planifié(s) depuis suivi_prod
-      const ateliersPlanifies = [...new Set(ofsProd.map(o=>o.atelier).filter(Boolean))];
+      // OF du Planning Production rattachés à la tranche (par lien ERP, sinon par nom), hors OF expirés
+      const todayISO = _dateLocaleISO(today);
+      const ofsTous = ofsProdDeTranche(tr).filter(o=>!(o.expire_le && String(o.expire_le).slice(0,10) < todayISO));
+      const estFini = o => o.statut==='termine' || o.statut==='produit';
+      const ofsActifs = ofsTous.filter(o=>!estFini(o));
+      const iso = d => { const x = String(d||'').slice(0,10); return /^\d{4}-\d{2}-\d{2}$/.test(x) ? x : ''; };
+      // Début atelier = 1er début des OF ENCORE À FAIRE ; Fin prod = dernière fin de ces OF
+      const dateDebut = ofsActifs.map(o=>iso(o.date_debut)).filter(Boolean).sort()[0] || null;
+      const dateFinProd = ofsActifs.map(o=>iso(o.date_fin_prod)).filter(Boolean).sort().pop() || null;
+      // Ateliers : à faire (couleur) puis déjà terminés (gris ✓)
+      const ateliersPlanifies = [...new Set(ofsActifs.map(o=>String(o.atelier||'').toUpperCase()).filter(Boolean))];
+      const ateliersFinis = [...new Set(ofsTous.filter(estFini).map(o=>String(o.atelier||'').toUpperCase()).filter(Boolean))].filter(a=>!ateliersPlanifies.includes(a));
+      const nbOfs = ofsTous.length, nbOfsFinis = ofsTous.filter(estFini).length;
 
       // Exclure les tranches entièrement produites :
       // - statut ERP 'livre' ou 'termine', OU avancement 100% sur tous les articles
@@ -9183,7 +9180,17 @@ function renderPlanningGlobal(){
       const ofsTermines = ofsTr.length > 0 && ofsTr.every(o => o.statut==='termine' || o.statut==='produit');
       if(toutesTerminees || statutTermine || phasesTerminees || ofsTermines) return;
 
-      rows.push({ch, tr, dateDebutBE, dateDebutProd, dateCTVX, statutCTVX, joursRestants, av, nbArts:arts.length, dateDebut, ateliersPlanifies});
+      // Planifiée : on compare la FIN DE PROD à la CTVX (marge ou retard) ; sinon la CTVX à aujourd'hui
+      let marge = null;
+      if(dateCTVX && dateFinProd){
+        marge = Math.round((new Date(dateCTVX+'T12:00:00') - new Date(dateFinProd+'T12:00:00'))/86400000);
+        statutCTVX = marge<0 ? 'retard' : (joursRestants!==null && joursRestants<=7 ? 'urgent' : 'ok');
+      }
+      if(filtStatut && statutCTVX!==filtStatut) return;
+      // Avancement = part des OF terminés (les articles ne sont presque jamais renseignés)
+      const av = nbOfs ? Math.round(nbOfsFinis*100/nbOfs) : (arts.length ? Math.round(arts.reduce((s,a)=>s+(+a.avancement||0),0)/arts.length) : 0);
+
+      rows.push({ch, tr, dateDebutBE, dateDebutProd, dateCTVX, statutCTVX, joursRestants, marge, av, nbArts:arts.length, dateDebut, dateFinProd, ateliersPlanifies, ateliersFinis, nbOfs, nbOfsFinis});
     });
   });
 
@@ -9192,6 +9199,7 @@ function renderPlanningGlobal(){
     return;
   }
 
+  window._pgRows = rows;
   // Trier par date_debut (depuis suivi_prod), puis CTVX en fallback
   rows.sort((a,b)=>{
     if(a.dateDebut && b.dateDebut) return a.dateDebut.localeCompare(b.dateDebut);
@@ -9211,9 +9219,8 @@ function renderPlanningGlobal(){
           <th>Chantier</th>
           <th>Tranche</th>
           <th style="width:110px">Atelier</th>
-          <th style="width:110px">Début atelier</th>
-          <th style="width:110px">Début BE</th>
-          <th style="width:110px">Début Prod</th>
+          <th style="width:110px" title="Premier début des OF encore à faire (les OF déjà terminés ne comptent plus)">Début atelier</th>
+          <th style="width:110px" title="Dernière date de fin des OF encore à faire (Planning Production)">Fin prod</th>
           <th style="width:110px">Date CTVX</th>
           <th style="width:100px">Avancement</th>
           <th style="width:90px">Statut CTVX</th>
@@ -9223,9 +9230,13 @@ function renderPlanningGlobal(){
           ${rows.map((r,i)=>{
             const bg = i%2?'background:#FAFAF8;':'';
             let ctvxBadge='';
-            if(r.statutCTVX==='retard') ctvxBadge=`<span class="badge badge-red">⚠ ${Math.abs(r.joursRestants)}j retard</span>`;
-            else if(r.statutCTVX==='urgent') ctvxBadge=`<span class="badge badge-orange">⏱ ${r.joursRestants}j</span>`;
-            else if(r.statutCTVX==='ok') ctvxBadge=`<span class="badge badge-green">✓ +${r.joursRestants}j</span>`;
+            if(r.marge!==null){
+              if(r.marge<0) ctvxBadge=`<span class="badge badge-red" title="La fin de prod (${fmtDate(r.dateFinProd)}) est après la CTVX">⚠ ${-r.marge}j retard</span>`;
+              else ctvxBadge=`<span class="badge ${r.statutCTVX==='urgent'?'badge-orange':'badge-green'}" title="Marge entre la fin de prod (${fmtDate(r.dateFinProd)}) et la CTVX">✓ marge ${r.marge}j</span>`;
+            }
+            else if(r.statutCTVX==='retard') ctvxBadge=`<span class="badge badge-red" title="CTVX passée et tranche non planifiée">⚠ CTVX passée (${Math.abs(r.joursRestants)}j)</span>`;
+            else if(r.statutCTVX==='urgent') ctvxBadge=`<span class="badge badge-orange" title="Non planifiée, CTVX dans moins de 7 jours">⏱ ${r.joursRestants}j</span>`;
+            else if(r.statutCTVX==='ok') ctvxBadge=`<span class="badge badge-gray" title="Non planifiée : jours restants avant la CTVX">non planifiée · ${r.joursRestants}j</span>`;
             else ctvxBadge=`<span style="color:var(--text3);font-size:11px">—</span>`;
 
             const avColor=r.av>=80?'var(--green)':r.av>0?'var(--blue)':'var(--text3)';
@@ -9233,13 +9244,12 @@ function renderPlanningGlobal(){
             return `<tr style="${bg}border-bottom:1px solid var(--border)">
               <td style="font-weight:600;font-size:12px">${esc(r.ch.nom)}</td>
               <td style="font-size:12px;max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(r.tr.nom)}">${esc(r.tr.nom)}</td>
-              <td>${r.ateliersPlanifies.length
-                ? r.ateliersPlanifies.map(a=>`<span style="display:inline-block;padding:2px 7px;border-radius:10px;font-size:10px;font-weight:700;background:${a==='B2'?'#EAFAF1':a==='B1'?'#EAF2FB':a==='B3'?'#F4ECF7':'#FEF9E7'};color:${a==='B2'?'#1E8449':a==='B1'?'#1A5276':a==='B3'?'#6C3483':'#D68910'};border:1px solid ${a==='B2'?'#A9DFBF':a==='B1'?'#AED6F1':a==='B3'?'#D2B4DE':'#FAD7A0'}">${esc(a)}</span>`).join(' ')
-                : '<span style="color:var(--text3);font-size:11px">—</span>'
+              <td>${(r.ateliersPlanifies.length||r.ateliersFinis.length)
+                ? r.ateliersPlanifies.map(a=>`<span style="display:inline-block;padding:2px 7px;border-radius:10px;font-size:10px;font-weight:700;background:${a==='B2'?'#EAFAF1':a==='B1'?'#EAF2FB':a==='B3'?'#F4ECF7':'#FEF9E7'};color:${a==='B2'?'#1E8449':a==='B1'?'#1A5276':a==='B3'?'#6C3483':'#D68910'};border:1px solid ${a==='B2'?'#A9DFBF':a==='B1'?'#AED6F1':a==='B3'?'#D2B4DE':'#FAD7A0'}">${esc(a)}</span>`).join(' ') + ' ' + r.ateliersFinis.map(a=>`<span title="OF ${esc(a)} terminé" style="display:inline-block;padding:2px 7px;border-radius:10px;font-size:10px;font-weight:600;background:var(--bg);color:var(--text3);border:1px dashed var(--border2)">✓ ${esc(a)}</span>`).join(' ')
+                : '<span style="color:var(--text3);font-size:11px" title="Aucun OF dans le Planning Production">non planifiée</span>'
               }</td>
               <td>${r.dateDebut?`<span class="dp dp-green">${fmtDate(r.dateDebut)}</span>`:'<span style="color:var(--text3);font-size:11px">—</span>'}</td>
-              <td>${r.dateDebutBE?`<span class="dp dp-blue">${fmtDate(r.dateDebutBE)}</span>`:'<span style="color:var(--text3);font-size:11px">—</span>'}</td>
-              <td>${r.dateDebutProd?`<span class="dp dp-purple">${fmtDate(r.dateDebutProd)}</span>`:'<span style="color:var(--text3);font-size:11px">—</span>'}</td>
+              <td>${r.dateFinProd?`<span class="dp ${r.marge!==null&&r.marge<0?'dp-red':'dp-purple'}">${fmtDate(r.dateFinProd)}</span>`:'<span style="color:var(--text3);font-size:11px">—</span>'}</td>
               <td>${r.dateCTVX?`<span class="dp dp-orange">${fmtDate(r.dateCTVX)}</span>`:'<span style="color:var(--text3);font-size:11px">—</span>'}</td>
               <td>
                 <div style="display:flex;align-items:center;gap:6px">
@@ -9261,18 +9271,12 @@ function renderPlanningGlobal(){
 }
 
 function exportPlanningGlobalCSV(){
-  let csv = 'Chantier;Tranche;Debut BE;Debut Prod;Date CTVX;Avancement%;Articles\n';
-  state.chantiers.forEach(ch=>{
-    state.tranches.filter(t=>t.cid===ch.id).forEach(tr=>{
-      const phs=state.phases.filter(p=>p.tid===tr.id);
-      const arts=state.articles.filter(a=>phs.some(p=>p.id===a.pid));
-      const datesBE=arts.map(a=>a.date_sortie_be).filter(d=>d).sort();
-      const datesProd=arts.map(a=>a.date_sortie_prod).filter(d=>d).sort();
-      const datesCTVX=arts.map(a=>a.date_ctvx).filter(d=>d).sort();
-      const av=arts.length?Math.round(arts.reduce((s,a)=>s+(+a.avancement||0),0)/arts.length):0;
-      const dateCTVX=tr.ctvx||(datesCTVX[0]||'');
-      csv+=`"${ch.nom}";"${tr.nom}";"${datesBE[0]||''}";"${datesProd[0]||''}";"${dateCTVX}";"${av}";"${arts.length}"\n`;
-    });
+  // Mêmes lignes et mêmes calculs que le tableau affiché (filtres compris)
+  renderPlanningGlobal();
+  const c = v => '"'+String(v===undefined||v===null?'':v).replace(/"/g,'""')+'"';
+  let csv = 'Chantier;Tranche;Ateliers à faire;Ateliers terminés;Début atelier;Fin prod;Date CTVX;Marge (j);Statut;OF terminés;OF total\n';
+  (window._pgRows||[]).forEach(r=>{
+    csv += [r.ch.nom, r.tr.nom, r.ateliersPlanifies.join(' '), r.ateliersFinis.join(' '), r.dateDebut||'', r.dateFinProd||'', r.dateCTVX||'', r.marge===null?'':r.marge, r.statutCTVX, r.nbOfsFinis, r.nbOfs].map(c).join(';')+'\n';
   });
   const blob=new Blob(['\uFEFF'+csv],{type:'text/csv;charset=utf-8'});
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);
