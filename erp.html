@@ -9168,6 +9168,13 @@ function renderPlanningGlobal(){
       const ateliersPlanifies = [...new Set(ofsActifs.map(o=>String(o.atelier||'').toUpperCase()).filter(Boolean))];
       const ateliersFinis = [...new Set(ofsTous.filter(estFini).map(o=>String(o.atelier||'').toUpperCase()).filter(Boolean))].filter(a=>!ateliersPlanifies.includes(a));
       const nbOfs = ofsTous.length, nbOfsFinis = ofsTous.filter(estFini).length;
+      // Usinage (plan de charge usinage) : à faire tant que la tranche est dans l'onglet Source, terminé quand tout est taillé
+      const usinageAFaire = tr.taille_usinage==='planifie';
+      const usinageFini = tr.taille_usinage==='termine';
+      const finUsinage = iso(tr.date_fin_usinage);
+      if(usinageAFaire) ateliersPlanifies.unshift('USINAGE'); else if(usinageFini) ateliersFinis.unshift('USINAGE');
+      const finPlanifiee = [dateFinProd, usinageAFaire ? finUsinage : ''].filter(Boolean).sort().pop() || null;
+      const etatTaille = etatTailleGlobal(tr, phs);
 
       // Exclure les tranches entièrement produites :
       // - statut ERP 'livre' ou 'termine', OU avancement 100% sur tous les articles
@@ -9178,19 +9185,22 @@ function renderPlanningGlobal(){
       // + tous ses OF du Planning Production cochés terminés (même règle que « Suivi des tranches »)
       const ofsTr = (state.suivi_prod||[]).filter(o => (o.erp_tranche_id && o.erp_tranche_id===tr.id) || String(o.tranche||'').trim().toLowerCase()===String(tr.nom||'').trim().toLowerCase());
       const ofsTermines = ofsTr.length > 0 && ofsTr.every(o => o.statut==='termine' || o.statut==='produit');
-      if(toutesTerminees || statutTermine || phasesTerminees || ofsTermines) return;
+      // Une tranche dont il reste l'usinage à faire reste affichée même si ses OF sont terminés (ou si elle n'a aucun OF)
+      if(toutesTerminees || statutTermine || phasesTerminees || (ofsTermines && !usinageAFaire)) return;
+      // Usinage seul déjà taillé, sans OF : plus rien à produire
+      if(!nbOfs && usinageFini && !usinageAFaire && estUsinageSeulDates(tr)) return;
 
       // Planifiée : on compare la FIN DE PROD à la CTVX (marge ou retard) ; sinon la CTVX à aujourd'hui
       let marge = null;
-      if(dateCTVX && dateFinProd){
-        marge = Math.round((new Date(dateCTVX+'T12:00:00') - new Date(dateFinProd+'T12:00:00'))/86400000);
+      if(dateCTVX && finPlanifiee){
+        marge = Math.round((new Date(dateCTVX+'T12:00:00') - new Date(finPlanifiee+'T12:00:00'))/86400000);
         statutCTVX = marge<0 ? 'retard' : (joursRestants!==null && joursRestants<=7 ? 'urgent' : 'ok');
       }
       if(filtStatut && statutCTVX!==filtStatut) return;
       // Avancement = part des OF terminés (les articles ne sont presque jamais renseignés)
       const av = nbOfs ? Math.round(nbOfsFinis*100/nbOfs) : (arts.length ? Math.round(arts.reduce((s,a)=>s+(+a.avancement||0),0)/arts.length) : 0);
 
-      rows.push({ch, tr, dateDebutBE, dateDebutProd, dateCTVX, statutCTVX, joursRestants, marge, av, nbArts:arts.length, dateDebut, dateFinProd, ateliersPlanifies, ateliersFinis, nbOfs, nbOfsFinis});
+      rows.push({ch, tr, dateDebutBE, dateDebutProd, dateCTVX, statutCTVX, joursRestants, marge, av, nbArts:arts.length, dateDebut, dateFinProd: finPlanifiee, finUsinage: usinageAFaire ? finUsinage : '', ateliersPlanifies, ateliersFinis, nbOfs, nbOfsFinis, etatTaille});
     });
   });
 
@@ -9222,6 +9232,8 @@ function renderPlanningGlobal(){
           <th style="width:110px" title="Premier début des OF encore à faire (les OF déjà terminés ne comptent plus)">Début atelier</th>
           <th style="width:110px" title="Dernière date de fin des OF encore à faire (Planning Production)">Fin prod</th>
           <th style="width:110px">Date CTVX</th>
+          <th style="width:100px" title="Fichier de taille : état le moins avancé des phases de la tranche">Statut taille</th>
+          <th style="width:170px" title="Approvisionnements de la tranche (iso, bardage, tôlerie…) — cliquer pour renseigner">Besoins couverts</th>
           <th style="width:100px">Avancement</th>
           <th style="width:90px">Statut CTVX</th>
           <th style="width:60px">Articles</th>
@@ -9245,12 +9257,14 @@ function renderPlanningGlobal(){
               <td style="font-weight:600;font-size:12px">${esc(r.ch.nom)}</td>
               <td style="font-size:12px;max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(r.tr.nom)}">${esc(r.tr.nom)}</td>
               <td>${(r.ateliersPlanifies.length||r.ateliersFinis.length)
-                ? r.ateliersPlanifies.map(a=>`<span style="display:inline-block;padding:2px 7px;border-radius:10px;font-size:10px;font-weight:700;background:${a==='B2'?'#EAFAF1':a==='B1'?'#EAF2FB':a==='B3'?'#F4ECF7':'#FEF9E7'};color:${a==='B2'?'#1E8449':a==='B1'?'#1A5276':a==='B3'?'#6C3483':'#D68910'};border:1px solid ${a==='B2'?'#A9DFBF':a==='B1'?'#AED6F1':a==='B3'?'#D2B4DE':'#FAD7A0'}">${esc(a)}</span>`).join(' ') + ' ' + r.ateliersFinis.map(a=>`<span title="OF ${esc(a)} terminé" style="display:inline-block;padding:2px 7px;border-radius:10px;font-size:10px;font-weight:600;background:var(--bg);color:var(--text3);border:1px dashed var(--border2)">✓ ${esc(a)}</span>`).join(' ')
+                ? r.ateliersPlanifies.map(a=>a==='USINAGE' ? `<span title="Dans le plan de charge usinage${r.finUsinage?' — fin usinage '+fmtDate(r.finUsinage):''}" style="display:inline-block;padding:2px 7px;border-radius:10px;font-size:10px;font-weight:700;background:#E8F6F8;color:#117A8B;border:1px solid #9FD8E0">Usinage</span>` : `<span style="display:inline-block;padding:2px 7px;border-radius:10px;font-size:10px;font-weight:700;background:${a==='B2'?'#EAFAF1':a==='B1'?'#EAF2FB':a==='B3'?'#F4ECF7':'#FEF9E7'};color:${a==='B2'?'#1E8449':a==='B1'?'#1A5276':a==='B3'?'#6C3483':'#D68910'};border:1px solid ${a==='B2'?'#A9DFBF':a==='B1'?'#AED6F1':a==='B3'?'#D2B4DE':'#FAD7A0'}">${esc(a)}</span>`).join(' ') + ' ' + r.ateliersFinis.map(a=>`<span title="${a==='USINAGE'?'Usinage terminé (tout est taillé)':'OF '+esc(a)+' terminé'}" style="display:inline-block;padding:2px 7px;border-radius:10px;font-size:10px;font-weight:600;background:var(--bg);color:var(--text3);border:1px dashed var(--border2)">✓ ${a==='USINAGE'?'Usinage':esc(a)}</span>`).join(' ')
                 : '<span style="color:var(--text3);font-size:11px" title="Aucun OF dans le Planning Production">non planifiée</span>'
               }</td>
               <td>${r.dateDebut?`<span class="dp dp-green">${fmtDate(r.dateDebut)}</span>`:'<span style="color:var(--text3);font-size:11px">—</span>'}</td>
               <td>${r.dateFinProd?`<span class="dp ${r.marge!==null&&r.marge<0?'dp-red':'dp-purple'}">${fmtDate(r.dateFinProd)}</span>`:'<span style="color:var(--text3);font-size:11px">—</span>'}</td>
               <td>${r.dateCTVX?`<span class="dp dp-orange">${fmtDate(r.dateCTVX)}</span>`:'<span style="color:var(--text3);font-size:11px">—</span>'}</td>
+              <td>${tailleBadgeHtml(r.etatTaille.etat)}${r.etatTaille.detail?`<div style="font-size:9px;color:var(--text3);margin-top:2px">${esc(r.etatTaille.detail)}</div>`:''}</td>
+              <td onclick="event.stopPropagation();openBesoinsMenu('${r.tr.id}',event)" style="cursor:pointer" title="Cliquer pour renseigner les besoins de la tranche">${besoinsResumeHtml(r.tr)}</td>
               <td>
                 <div style="display:flex;align-items:center;gap:6px">
                   <div style="flex:1;height:5px;background:var(--border);border-radius:3px;overflow:hidden;min-width:40px">
@@ -9270,13 +9284,72 @@ function renderPlanningGlobal(){
   document.getElementById('pg-content').innerHTML = html;
 }
 
+// ═══ PLANNING GLOBAL : statut taille, usinage seul, besoins couverts ═══════════
+// Statut taille d'une tranche = état le moins avancé de ses phases (sinon état de la tranche « usinage seul »)
+function etatTailleGlobal(tr, phs){
+  if(!phs || !phs.length) return {etat: tailleEtatTranche(tr), detail:''};
+  const etats = phs.map(p=>tailleEtatPhase(p, tr));
+  const min = etats.reduce((m,e)=>TAILLE_RANG[e]<TAILLE_RANG[m]?e:m, etats[0]);
+  const nb = etats.filter(e=>e===min).length;
+  return {etat:min, detail: phs.length>1 ? nb+'/'+phs.length+' phase(s)' : ''};
+}
+// Tranche « usinage seul » d'après DATES : besoin atelier, ni assemblage ni équipement
+function estUsinageSeulDates(tr){
+  const k = String(tr.nom||'').trim().toLowerCase();
+  const rows = (state.dates_erp||[]).filter(d=>String(d.tranche||'').trim().toLowerCase()===k);
+  return rows.length>0 && rows.some(d=>d.besoin_atelier) && !rows.some(d=>d.assemblage||d.equipement);
+}
+// Besoins (approvisionnements) d'une tranche : tr.besoins = JSON {type: 'a_commander' | 'commande' | 'couvert'}
+const BESOINS_TYPES = ['Isolant','Pare-pluie','Pare-vapeur','Bardage','Tôlerie','Menuiseries','Ferrures / quincaillerie','Panneaux (OSB, CLT…)','Spécifique'];
+const BESOINS_ETATS = {
+  a_commander:{l:'À commander', c:'var(--red)',    bg:'var(--red-bg)',    bd:'var(--red-border)',    i:'✗'},
+  commande:   {l:'Commandé',    c:'var(--orange)', bg:'var(--orange-bg)', bd:'var(--orange-border)', i:'⏳'},
+  couvert:    {l:'Couvert',     c:'var(--green)',  bg:'var(--green-bg)',  bd:'var(--green-border)',  i:'✓'}
+};
+function besoinsDe(tr){ try{ const o = JSON.parse(tr && tr.besoins || '{}'); return (o && typeof o==='object') ? o : {}; }catch(e){ return {}; } }
+function besoinsResumeHtml(tr){
+  const b = besoinsDe(tr), cles = Object.keys(b).filter(k=>BESOINS_ETATS[b[k]]);
+  if(!cles.length) return '<span style="color:var(--text3);font-size:11px;border:1px dashed var(--border2);border-radius:5px;padding:1px 6px">+ renseigner</span>';
+  return cles.map(k=>{ const e = BESOINS_ETATS[b[k]]; return `<span title="${esc(k)} : ${e.l}" style="display:inline-block;margin:1px 2px 1px 0;font-size:9.5px;font-weight:600;background:${e.bg};color:${e.c};border:1px solid ${e.bd};border-radius:4px;padding:1px 5px;white-space:nowrap">${e.i} ${esc(k.split(' ')[0])}</span>`; }).join('');
+}
+function openBesoinsMenu(trId, e){
+  document.querySelectorAll('.statut-menu').forEach(m=>m.remove());
+  const tr = state.tranches.find(t=>t.id===trId); if(!tr) return;
+  if(!('besoins' in tr)) { alert('⚠ Le serveur (Apps Script) n\'est pas encore à jour pour enregistrer les besoins : publiez la nouvelle version de Code.gs, puis rechargez l\'ERP.'); return; }
+  const b = besoinsDe(tr);
+  const types = [...BESOINS_TYPES, ...Object.keys(b).filter(k=>!BESOINS_TYPES.includes(k))];
+  const rect = e.currentTarget.getBoundingClientRect();
+  const menu = document.createElement('div');
+  menu.className = 'statut-menu';
+  menu.style.cssText = 'position:fixed;z-index:500;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:0 4px 20px rgba(0,0,0,.15);padding:10px 12px;min-width:300px;font-size:12px';
+  menu.onclick = ev=>ev.stopPropagation();
+  menu.innerHTML = `<div style="font-weight:700;margin-bottom:6px">Besoins — ${esc(tr.nom)}</div>
+    ${types.map((t,i)=>`<div style="display:flex;align-items:center;gap:8px;margin:3px 0"><span style="flex:1">${esc(t)}</span>
+      <select data-type="${esc(t)}" style="font-size:12px;padding:3px 6px;border:1px solid var(--border);border-radius:6px">
+        <option value="">— non concerné</option>${Object.entries(BESOINS_ETATS).map(([k,v])=>`<option value="${k}" ${b[t]===k?'selected':''}>${v.i} ${v.l}</option>`).join('')}
+      </select></div>`).join('')}
+    <div style="display:flex;gap:6px;margin-top:8px"><input id="besoin-autre" placeholder="Autre besoin…" style="flex:1;font-size:12px;padding:4px 6px;border:1px solid var(--border);border-radius:6px"/>
+      <button class="btn btn-sm" id="besoin-ok">Enregistrer</button></div>`;
+  document.body.appendChild(menu);
+  const mh = menu.offsetHeight, mw = menu.offsetWidth;
+  menu.style.top = Math.max(8, Math.min(rect.bottom+4, window.innerHeight-mh-8))+'px';
+  menu.style.left = Math.max(8, Math.min(rect.left, window.innerWidth-mw-8))+'px';
+  menu.querySelector('#besoin-ok').onclick = ()=>{
+    const nb = {};
+    menu.querySelectorAll('select[data-type]').forEach(sel=>{ if(sel.value) nb[sel.dataset.type] = sel.value; });
+    const autre = menu.querySelector('#besoin-autre').value.trim(); if(autre) nb[autre] = 'a_commander';
+    tr.besoins = Object.keys(nb).length ? JSON.stringify(nb) : '';
+    menu.remove(); scheduleSave(); renderPlanningGlobal(); toast('Besoins de la tranche enregistrés');
+  };
+  setTimeout(()=>document.addEventListener('click', function f(){ menu.remove(); document.removeEventListener('click', f); }), 0);
+}
 function exportPlanningGlobalCSV(){
   // Mêmes lignes et mêmes calculs que le tableau affiché (filtres compris)
   renderPlanningGlobal();
   const c = v => '"'+String(v===undefined||v===null?'':v).replace(/"/g,'""')+'"';
-  let csv = 'Chantier;Tranche;Ateliers à faire;Ateliers terminés;Début atelier;Fin prod;Date CTVX;Marge (j);Statut;OF terminés;OF total\n';
+  let csv = 'Chantier;Tranche;Ateliers à faire;Ateliers terminés;Début atelier;Fin prod;Date CTVX;Marge (j);Statut;Statut taille;Besoins;OF terminés;OF total\n';
   (window._pgRows||[]).forEach(r=>{
-    csv += [r.ch.nom, r.tr.nom, r.ateliersPlanifies.join(' '), r.ateliersFinis.join(' '), r.dateDebut||'', r.dateFinProd||'', r.dateCTVX||'', r.marge===null?'':r.marge, r.statutCTVX, r.nbOfsFinis, r.nbOfs].map(c).join(';')+'\n';
+    csv += [r.ch.nom, r.tr.nom, r.ateliersPlanifies.join(' '), r.ateliersFinis.join(' '), r.dateDebut||'', r.dateFinProd||'', r.dateCTVX||'', r.marge===null?'':r.marge, r.statutCTVX, (TAILLE_ETATS[r.etatTaille.etat]||{}).court||'', Object.entries(besoinsDe(r.tr)).map(([k,v])=>k+' : '+((BESOINS_ETATS[v]||{}).l||v)).join(' / '), r.nbOfsFinis, r.nbOfs].map(c).join(';')+'\n';
   });
   const blob=new Blob(['\uFEFF'+csv],{type:'text/csv;charset=utf-8'});
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);
