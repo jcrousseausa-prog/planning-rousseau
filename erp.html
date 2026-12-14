@@ -11975,6 +11975,9 @@ async function renderSuiviProd(){
       <option value="dispo"${f.taille==='dispo'?' selected':''}>✅ Dispo BE</option>
       <option value="non_dispo"${f.taille==='non_dispo'?' selected':''}>⚠ Pas encore dispo</option>
     </select>
+    <span style="flex:1"></span>
+    <button class="btn btn-sm rw" onclick="lireFichiersTaille()" title="Choisir le dossier « 1- A FAIRE_HUNDEGGER » (ou un dossier chantier / phase) sur le serveur : les fichiers .bvx trouvés sont rattachés à leur phase (dossier « Ph112 - … » ou nom « …_PH112_… ») et la phase passe en Dispo">📂 Lire les fichiers de taille</button>
+    ${_ftDernierScan()}
   </div>`;
 
   if(!lignes.length){
@@ -12004,7 +12007,7 @@ async function renderSuiviProd(){
                 Fichier de taille dispo BE
               </label>
               ${(p.etat==='en_cours'||p.etat==='termine')?`<span title="${esc(TAILLE_ETATS[p.etat].desc)}">${tailleBadgeHtml(p.etat)}</span>`:''}
-            </div>`).join('');
+            </div>${p.virtuelle?'':fichiersTailleHtml(state.phases.find(x=>x.id===p.id))}`).join('');
           return `<tr style="${i%2===0?'':'background:var(--bg)'};border-bottom:1px solid var(--border)">
             <td style="padding:7px 10px;font-family:'DM Mono',monospace;white-space:nowrap;vertical-align:top">
               ${dateAff}${l.dPlan?(l.dPlan.reproj?'<span style="font-size:9px;color:var(--orange);font-weight:700;display:block" title="Date reprojetée du Planning Production (CTVX d\'origine : '+(l.dPlan.ctvx?l.dPlan.ctvx.split('-').reverse().join('/'):'—')+')">Reprojetée</span>':'<span style="font-size:9px;color:var(--text3);display:block" title="Date du Planning Production (identique à la CTVX)">CTVX</span>'):(aDebutProd?'<span style="font-size:9px;color:var(--blue);display:block">Début prod</span>':'<span style="font-size:9px;color:var(--text3);display:block">CTVX</span>')}
@@ -12158,6 +12161,132 @@ function openTailleMenu(kind, id, e){
     const close = ev=>{ if(!menu.contains(ev.target)){ menu.remove(); document.removeEventListener('click',close); } };
     document.addEventListener('click', close);
   }, 0);
+}
+// ═══ FICHIERS DE TAILLE (.bvx) LUS SUR LE SERVEUR ════════════════════════════
+// Arborescence : 1- A FAIRE_HUNDEGGER / <CHANTIER> / Ph<NN> - <NOM PHASE> / <CHANTIER>_PH<NN>_<…>.bvx
+// Stockage : phase.fichiers_taille = JSON [{n: nom, d: date de modif ISO, s: taille en octets, c: chemin relatif}]
+function fichiersTailleDe(ph){ try{ const a = JSON.parse(ph && ph.fichiers_taille || '[]'); return Array.isArray(a) ? a : []; }catch(e){ return []; } }
+function fichiersTailleHtml(ph){
+  const fs = fichiersTailleDe(ph); if(!fs.length) return '';
+  const fmt = d => d ? new Date(d).toLocaleString('fr-FR',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}) : '';
+  return `<div style="margin:0 0 4px 68px;display:flex;flex-wrap:wrap;gap:4px">${fs.map(f=>`<span title="${esc(f.c||f.n)}\nModifié le ${esc(fmt(f.d))} — ${Math.max(1,Math.round((f.s||0)/1024))} Ko" style="font-size:10px;font-family:'DM Mono',monospace;background:var(--blue-bg,#EEF4FB);color:var(--blue);border:1px solid var(--border);border-radius:4px;padding:1px 6px;white-space:nowrap">📄 ${esc(String(f.n).replace(/\.bvx$/i,''))}</span>`).join('')}</div>`;
+}
+function _ftDernierScan(){
+  let t = ''; try{ t = localStorage.getItem('erp_ft_dernier_scan')||''; }catch(e){}
+  return t ? `<span style="font-size:10px;color:var(--text3)" title="Dernière lecture des fichiers de taille sur ce poste">lu le ${esc(new Date(t).toLocaleString('fr-FR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}))}</span>` : '';
+}
+// Mémorise le dossier choisi (IndexedDB) pour ne pas avoir à le rechercher à chaque fois
+function _ftIdb(mode, val){
+  return new Promise(res=>{
+    try{
+      const rq = indexedDB.open('erp_fichiers_taille', 1);
+      rq.onupgradeneeded = ()=>rq.result.createObjectStore('h');
+      rq.onerror = ()=>res(null);
+      rq.onsuccess = ()=>{ try{
+        const tx = rq.result.transaction('h', mode==='get'?'readonly':'readwrite'), st = tx.objectStore('h');
+        const r = mode==='get' ? st.get('racine') : st.put(val,'racine');
+        r.onsuccess = ()=>res(mode==='get'?r.result:true); r.onerror = ()=>res(null);
+      }catch(e){ res(null); } };
+    }catch(e){ res(null); }
+  });
+}
+async function _ftParcourir(dir, chemin, prof, out){
+  for await (const [nom, h] of dir.entries()){
+    if(h.kind==='directory'){ if(prof<4) await _ftParcourir(h, chemin.concat(nom), prof+1, out); }
+    else if(/\.bvx$/i.test(nom)){ const f = await h.getFile(); out.push({n:nom, d:new Date(f.lastModified).toISOString(), s:f.size, chemin:chemin.slice()}); }
+  }
+}
+async function lireFichiersTaille(){
+  let fichiers = [];
+  if(window.showDirectoryPicker){
+    let racine = await _ftIdb('get');
+    if(racine){
+      const reutiliser = confirm(`Relire le dossier « ${racine.name} » ?\n\nOK = relire ce dossier\nAnnuler = choisir un autre dossier`);
+      if(reutiliser){
+        try{ if((await racine.queryPermission({mode:'read'}))!=='granted' && (await racine.requestPermission({mode:'read'}))!=='granted') racine = null; }catch(e){ racine = null; }
+      } else racine = null;
+    }
+    if(!racine){
+      try{ racine = await window.showDirectoryPicker({id:'fichiers_taille', mode:'read'}); }catch(e){ return; }   // annulé
+      _ftIdb('put', racine);
+    }
+    toast('⟳ Lecture des fichiers de taille…');
+    try{ await _ftParcourir(racine, [racine.name], 0, fichiers); }
+    catch(e){ alert('Lecture du dossier impossible : '+(e.message||e)); return; }
+  } else {
+    // Navigateur sans showDirectoryPicker : sélection classique d'un dossier
+    fichiers = await new Promise(res=>{
+      const inp = document.createElement('input'); inp.type='file'; inp.webkitdirectory = true; inp.multiple = true;
+      inp.onchange = ()=>res([...inp.files].filter(f=>/\.bvx$/i.test(f.name)).map(f=>{ const seg = (f.webkitRelativePath||f.name).split('/'); return {n:f.name, d:new Date(f.lastModified).toISOString(), s:f.size, chemin:seg.slice(0,-1)}; }));
+      inp.click();
+    });
+    if(!fichiers.length){ toast('Aucun fichier .bvx trouvé'); return; }
+  }
+  appliquerFichiersTaille(fichiers);
+}
+// Rattache chaque fichier à une phase : chantier = dossier dont le nom correspond à un chantier de l'ERP,
+// phase = dossier « Ph112 - … » le plus proche, sinon le jeton « _PH112_ » du nom de fichier.
+function appliquerFichiersTaille(fichiers){
+  const cle = v => String(v||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toUpperCase().replace(/[^A-Z0-9]+/g,' ').trim();
+  const chantiers = state.chantiers.map(c=>({c, k:cle(c.nom)})).filter(x=>x.k);
+  const chantierDe = chemin => {
+    for(let i=chemin.length-1;i>=0;i--){
+      const k = cle(chemin[i]); if(!k) continue;
+      const exact = chantiers.filter(x=>x.k===k);
+      if(exact.length) return exact.map(x=>x.c);
+      const proche = chantiers.filter(x=>x.k.startsWith(k+' ') || k.startsWith(x.k+' '));
+      if(proche.length) return proche.map(x=>x.c);
+    }
+    return [];
+  };
+  const numDe = f => {
+    for(let i=f.chemin.length-1;i>=0;i--){ const m = String(f.chemin[i]).match(/^\s*ph(?:ase)?\s*0*(\d+[a-z]?)\b/i); if(m) return m[1]; }
+    const m = String(f.n).match(/(?:^|[_\s-])ph\s*0*(\d+[a-z]?)(?=[_\s.-])/i); return m ? m[1] : '';
+  };
+  const parPhase = new Map(), nonRattaches = [];
+  fichiers.forEach(f=>{
+    f.c = f.chemin.concat(f.n).join(' / ');
+    const chs = chantierDe(f.chemin), num = numDe(f);
+    if(!chs.length){ nonRattaches.push({f, raison:'chantier introuvable dans l\'ERP'}); return; }
+    if(!num){ nonRattaches.push({f, raison:'numéro de phase introuvable'}); return; }
+    const ids = new Set(chs.map(c=>c.id));
+    const trIds = new Set(state.tranches.filter(t=>ids.has(t.cid)).map(t=>t.id));
+    const phs = state.phases.filter(p=>trIds.has(p.tid) && clePhaseNum(p.num)===clePhaseNum('Ph'+num));
+    if(!phs.length){ nonRattaches.push({f, raison:'phase Ph'+num+' absente du chantier '+chs[0].nom}); return; }
+    phs.forEach(p=>{ if(!parPhase.has(p.id)) parPhase.set(p.id, []); parPhase.get(p.id).push({n:f.n, d:f.d, s:f.s, c:f.c}); });
+  });
+  let majListes = 0, nouveauxDispo = 0, nouveauxFichiers = 0;
+  parPhase.forEach((liste, id)=>{
+    const ph = state.phases.find(p=>p.id===id);
+    liste.sort((a,b)=>a.n.localeCompare(b.n));
+    const avant = fichiersTailleDe(ph), nomsAvant = new Set(avant.map(x=>x.n));
+    nouveauxFichiers += liste.filter(x=>!nomsAvant.has(x.n)).length;
+    const json = JSON.stringify(liste);
+    if((ph.fichiers_taille||'')!==json){ ph.fichiers_taille = json; majListes++; }
+    if(!tailleManuelPhase(ph)){ ph.taille_statut = 'dispo'; ph.fichier_taille = true; nouveauxDispo++; }
+  });
+  try{ localStorage.setItem('erp_ft_dernier_scan', new Date().toISOString()); }catch(e){}
+  if(majListes || nouveauxDispo){ scheduleSave(); renderPlanning(); }
+  renderSuiviProd();
+  const serveurAJour = !state.phases.length || state.phases.some(p=>'fichiers_taille' in p);
+  _ftRapport({total:fichiers.length, phases:parPhase.size, majListes, nouveauxDispo, nouveauxFichiers, nonRattaches, serveurAJour});
+}
+function _ftRapport(r){
+  document.getElementById('ft-rapport')?.remove();
+  const d = document.createElement('div');
+  d.id = 'ft-rapport';
+  d.style.cssText = 'position:fixed;inset:0;z-index:600;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center';
+  d.onclick = e=>{ if(e.target===d) d.remove(); };
+  d.innerHTML = `<div style="background:var(--surface);border-radius:12px;padding:18px 20px;width:min(720px,96vw);max-height:85vh;overflow:auto;font-size:13px">
+    <div style="font-weight:700;font-size:15px;margin-bottom:10px">📂 Fichiers de taille lus</div>
+    <div>${r.total} fichier(s) .bvx trouvé(s), rattaché(s) à <b>${r.phases}</b> phase(s).</div>
+    <div style="margin-top:4px">${r.nouveauxFichiers} nouveau(x) fichier(s) · ${r.majListes} phase(s) mise(s) à jour · <b style="color:var(--green)">${r.nouveauxDispo} phase(s) passée(s) en Dispo</b></div>
+    ${r.serveurAJour?'':'<div style="margin-top:8px;color:var(--orange);font-weight:600">⚠ Le serveur (Code.gs) n\'est pas à jour : le statut Dispo est enregistré mais la liste des fichiers sera perdue au rechargement. Publiez la nouvelle version de Code.gs.</div>'}
+    ${r.nonRattaches.length?`<div style="margin-top:12px;font-weight:600;color:var(--orange)">⚠ ${r.nonRattaches.length} fichier(s) non rattaché(s)</div>
+      <table style="width:100%;border-collapse:collapse;font-size:11px;margin-top:4px">${r.nonRattaches.map(x=>`<tr style="border-bottom:1px solid var(--border)"><td style="padding:3px 6px;font-family:'DM Mono',monospace">${esc(x.f.c)}</td><td style="padding:3px 6px;color:var(--text3);white-space:nowrap">${esc(x.raison)}</td></tr>`).join('')}</table>`:''}
+    <div style="text-align:right;margin-top:14px"><button class="btn btn-sm" onclick="document.getElementById('ft-rapport').remove()">Fermer</button></div>
+  </div>`;
+  document.body.appendChild(d);
 }
 function _rafraichirTaille(){ scheduleSave(); renderSuiviProd(); renderPlanning(); }
 function setTailleStatut(phaseId, etat){
