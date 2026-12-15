@@ -709,7 +709,7 @@ td[data-c="ass"],td[data-c="equ"],td[data-c="tai"]{padding-left:2px!important;pa
 
 <!-- ══ PLANNING GLOBAL ══ -->
 <div class="screen" id="screen-planning-global">
-  <div class="seg-suivi" role="tablist" aria-label="Vue du suivi de production"><button data-v="suivi-prod" onclick="showScreen('suivi-prod')">Suivi des tranches</button><button data-v="planning-global" onclick="showScreen('planning-global')">Planning global</button></div>
+  <div class="seg-suivi" role="tablist" aria-label="Vue du suivi de production"><button data-v="suivi-prod" onclick="showScreen('suivi-prod')">Suivi des tranches</button><button data-v="planning-global" onclick="showScreen('planning-global')">Planning global</button><button data-v="fichiers-taille" onclick="showScreen('fichiers-taille')">📂 Fichiers de taille</button></div>
   <div class="toolbar">
     <div class="search-wrap">
       <span class="search-icon">🔍</span>
@@ -730,9 +730,30 @@ td[data-c="ass"],td[data-c="equ"],td[data-c="tai"]{padding-left:2px!important;pa
   <div id="pg-content"></div>
 </div>
 
+<!-- ══ FICHIERS DE TAILLE (nomenclature tranche → phase → fichiers .bvx) ══ -->
+<div class="screen" id="screen-fichiers-taille">
+  <div class="seg-suivi" role="tablist" aria-label="Vue du suivi de production"><button data-v="suivi-prod" onclick="showScreen('suivi-prod')">Suivi des tranches</button><button data-v="planning-global" onclick="showScreen('planning-global')">Planning global</button><button data-v="fichiers-taille" onclick="showScreen('fichiers-taille')">📂 Fichiers de taille</button></div>
+  <div class="toolbar">
+    <div class="search-wrap">
+      <span class="search-icon">🔍</span>
+      <input type="text" id="ft-search" placeholder="Rechercher chantier, tranche, phase, fichier…" oninput="renderFichiersTaille()"/>
+    </div>
+    <select class="btn" id="ft-filtre-chantier" onchange="renderFichiersTaille()"><option value="">Tous les chantiers</option></select>
+    <select class="btn" id="ft-filtre" onchange="renderFichiersTaille()">
+      <option value="">Toutes les phases</option>
+      <option value="avec">Phases avec fichiers</option>
+      <option value="sans">Phases sans fichier</option>
+    </select>
+    <label style="display:flex;align-items:center;gap:5px;font-size:12px;color:var(--text2)"><input type="checkbox" id="ft-termines" onchange="renderFichiersTaille()"/> Afficher les tranches terminées</label>
+    <span style="flex:1"></span>
+    <button class="btn btn-primary rw" onclick="lireFichiersTaille()">📂 Lire les fichiers de taille</button>
+  </div>
+  <div id="ft-content" style="padding:0 20px 20px"></div>
+</div>
+
 <!-- ══ SUIVI PRODUCTION ══ -->
 <div class="screen" id="screen-suivi-prod">
-  <div class="seg-suivi" role="tablist" aria-label="Vue du suivi de production"><button data-v="suivi-prod" onclick="showScreen('suivi-prod')">Suivi des tranches</button><button data-v="planning-global" onclick="showScreen('planning-global')">Planning global</button></div>
+  <div class="seg-suivi" role="tablist" aria-label="Vue du suivi de production"><button data-v="suivi-prod" onclick="showScreen('suivi-prod')">Suivi des tranches</button><button data-v="planning-global" onclick="showScreen('planning-global')">Planning global</button><button data-v="fichiers-taille" onclick="showScreen('fichiers-taille')">📂 Fichiers de taille</button></div>
   <div id="suivi-prod-content" style="padding:16px 20px"></div>
 </div>
 
@@ -2919,7 +2940,7 @@ const FAMILLES_NAV = {
   equipes:           ['heures']
 };
 // Écran → famille de menu (le planning global est une vue du Suivi production ; « retours » est dans l'en-tête, hors famille)
-const FAMILLE_DE = {dashboard:'pilotage',planning:'pilotage',renseignement:'pilotage','suivi-prod':'production','planning-global':'production',qualite:'production',aleas:'production',stock:'achats_logistique',bl:'achats_logistique',achats:'achats_logistique','ach-stock':'achats_logistique','ach-cdes':'achats_logistique','ach-fourns':'achats_logistique','ach-receptions':'achats_logistique','ach-sorties':'achats_logistique','ach-articles':'achats_logistique','ach-previsionnel':'achats_logistique','ach-reappro':'achats_logistique','ach-livraisons':'achats_logistique',heures:'equipes'};
+const FAMILLE_DE = {dashboard:'pilotage',planning:'pilotage',renseignement:'pilotage','suivi-prod':'production','planning-global':'production','fichiers-taille':'production',qualite:'production',aleas:'production',stock:'achats_logistique',bl:'achats_logistique',achats:'achats_logistique','ach-stock':'achats_logistique','ach-cdes':'achats_logistique','ach-fourns':'achats_logistique','ach-receptions':'achats_logistique','ach-sorties':'achats_logistique','ach-articles':'achats_logistique','ach-previsionnel':'achats_logistique','ach-reappro':'achats_logistique','ach-livraisons':'achats_logistique',heures:'equipes'};
 const _derniereDeFamille = {};
 
 let _currentUser = null;   // { login, nom, profil, droits:{} }
@@ -3024,6 +3045,8 @@ function applyDroits(){
   // Le planning global fait partie du Suivi production : même droit
   const pg = document.getElementById('screen-planning-global');
   if(pg){ const d=droitPour('suivi-prod'); pg.dataset.droit=d; if(d==='read') pg.dataset.readonly='true'; }
+  const ftS = document.getElementById('screen-fichiers-taille');
+  if(ftS){ const d=droitPour('suivi-prod'); ftS.dataset.droit=d; if(d==='read') ftS.dataset.readonly='true'; }
   // Une famille n'apparaît que si au moins un de ses onglets est accessible
   Object.keys(FAMILLES_NAV).forEach(f=>{
     const el=document.getElementById('fam-'+f);
@@ -3043,7 +3066,7 @@ function majNavFamille(id){
   const visibles = fam ? FAMILLES_NAV[fam].filter(o=>(dr[o]||'none')!=='none') : [];
   document.querySelectorAll('#sub-tabs [data-fam]').forEach(t=>t.classList.toggle('fam-masque', t.dataset.fam!==fam));
   const sub=document.getElementById('sub-tabs'); if(sub) sub.classList.toggle('fam-masque', visibles.length<2);
-  if(fam) _derniereDeFamille[fam] = (id==='planning-global') ? 'suivi-prod' : (id==='ach-livraisons' ? 'bl' : (FAMILLES_NAV[fam].includes(id) ? id : _derniereDeFamille[fam]));
+  if(fam) _derniereDeFamille[fam] = (id==='planning-global'||id==='fichiers-taille') ? 'suivi-prod' : (id==='ach-livraisons' ? 'bl' : (FAMILLES_NAV[fam].includes(id) ? id : _derniereDeFamille[fam]));
   document.getElementById('tab-retours')?.classList.toggle('active', id==='retours');
   document.querySelectorAll('.seg-suivi button').forEach(b=>b.classList.toggle('active', b.dataset.v===id));
 }
@@ -3112,7 +3135,7 @@ async function init(){
   try{
     const sc=sessionStorage.getItem('erp_screen');
     if(sc && sc!==_currentScreen && document.getElementById('screen-'+(/^ach-/.test(sc)?'achats':sc))){
-      const tabEl=document.getElementById('tab-'+(sc==='planning-global'?'suivi-prod':(sc==='stock'?'bl':sc)));
+      const tabEl=document.getElementById('tab-'+((sc==='planning-global'||sc==='fichiers-taille')?'suivi-prod':(sc==='stock'?'bl':sc)));
       if(sc==='renseignement' || (tabEl && tabEl.style.display!=='none')) showScreen(sc);
     }
   }catch(e){}
@@ -4905,12 +4928,13 @@ function showScreen(id){
   // 'aleas' est maintenant un alias vers 'qualite' pour compatibilité ; le planning global est une vue du Suivi production
   const isAch = /^ach-/.test(id);
   const screenId = id==='aleas' ? 'qualite' : (isAch ? 'achats' : id);
-  const tabId    = id==='aleas' ? 'qualite' : (id==='planning-global' ? 'suivi-prod' : ((id==='stock'||id==='ach-livraisons') ? 'bl' : id));
+  const tabId    = id==='aleas' ? 'qualite' : ((id==='planning-global'||id==='fichiers-taille') ? 'suivi-prod' : ((id==='stock'||id==='ach-livraisons') ? 'bl' : id));
   document.getElementById('screen-'+screenId)?.classList.add('active');
   const tab=document.getElementById('tab-'+tabId);if(tab)tab.classList.add('active');
   if(isAch) showAchatsEcran(id.slice(4));
   if(id==='heures'){showHTab('employes');}
   if(id==='planning-global'){initPlanningGlobal();renderPlanningGlobal();}
+  if(id==='fichiers-taille') renderFichiersTaille();
   if(id==='dashboard'){ _prodB2Data = null; renderDashboard(); } // données Usinage laissées en cache (chargement à la demande)
   _planifierFigerEntetes(80);   // en-têtes de tableaux figés sur l'écran affiché
   if(id==='planning')renderPlanning();   // recale la hauteur du tableau (en-têtes figés) et réapplique le filtre
@@ -9117,6 +9141,7 @@ function initPlanningGlobal(){
 }
 
 function renderPlanningGlobal(){
+  if(!state._refBesoins && state.tranches.some(t=>String(t.besoins||'').includes('"lien"'))) chargerRefBesoins().then(()=>{ if(document.getElementById('pg-content')) renderPlanningGlobal(); });
   const q = (document.getElementById('pg-search')?.value||'').toLowerCase().trim();
   const filtChantier = document.getElementById('pg-filtre-chantier')?.value||'';
   const filtStatut = document.getElementById('pg-filtre-statut')?.value||'';
@@ -9263,7 +9288,7 @@ function renderPlanningGlobal(){
               <td>${r.dateDebut?`<span class="dp dp-green">${fmtDate(r.dateDebut)}</span>`:'<span style="color:var(--text3);font-size:11px">—</span>'}</td>
               <td>${r.dateFinProd?`<span class="dp ${r.marge!==null&&r.marge<0?'dp-red':'dp-purple'}">${fmtDate(r.dateFinProd)}</span>`:'<span style="color:var(--text3);font-size:11px">—</span>'}</td>
               <td>${r.dateCTVX?`<span class="dp dp-orange">${fmtDate(r.dateCTVX)}</span>`:'<span style="color:var(--text3);font-size:11px">—</span>'}</td>
-              <td>${tailleBadgeHtml(r.etatTaille.etat)}${r.etatTaille.detail?`<div style="font-size:9px;color:var(--text3);margin-top:2px">${esc(r.etatTaille.detail)}</div>`:''}</td>
+              <td>${tailleBadgeHtml(r.etatTaille.etat)}${(()=>{ const n=state.phases.filter(p=>p.tid===r.tr.id).reduce((s,p)=>s+fichiersTailleDe(p).length,0); return n?`<a href="#" onclick="event.stopPropagation();document.getElementById('ft-search').value=${esc(JSON.stringify(r.tr.nom))};showScreen('fichiers-taille');return false" title="Voir les fichiers de taille de la tranche" style="display:block;font-size:9.5px;color:var(--blue);margin-top:2px">📄 ${n} fichier(s)</a>`:''; })()}${r.etatTaille.detail?`<div style="font-size:9px;color:var(--text3);margin-top:2px">${esc(r.etatTaille.detail)}</div>`:''}</td>
               <td onclick="event.stopPropagation();openBesoinsMenu('${r.tr.id}',event)" style="cursor:pointer" title="Cliquer pour renseigner les besoins de la tranche">${besoinsResumeHtml(r.tr)}</td>
               <td>
                 <div style="display:flex;align-items:center;gap:6px">
@@ -9307,41 +9332,121 @@ const BESOINS_ETATS = {
   couvert:    {l:'Couvert',     c:'var(--green)',  bg:'var(--green-bg)',  bd:'var(--green-border)',  i:'✓'}
 };
 function besoinsDe(tr){ try{ const o = JSON.parse(tr && tr.besoins || '{}'); return (o && typeof o==='object') ? o : {}; }catch(e){ return {}; } }
-function besoinsResumeHtml(tr){
-  const b = besoinsDe(tr), cles = Object.keys(b).filter(k=>BESOINS_ETATS[b[k]]);
-  if(!cles.length) return '<span style="color:var(--text3);font-size:11px;border:1px dashed var(--border2);border-radius:5px;padding:1px 6px">+ renseigner</span>';
-  return cles.map(k=>{ const e = BESOINS_ETATS[b[k]]; return `<span title="${esc(k)} : ${e.l}" style="display:inline-block;margin:1px 2px 1px 0;font-size:9.5px;font-weight:600;background:${e.bg};color:${e.c};border:1px solid ${e.bd};border-radius:4px;padding:1px 5px;white-space:nowrap">${e.i} ${esc(k.split(' ')[0])}</span>`; }).join('');
+// Valeur d'un besoin : ancienne forme 'couvert' ou forme { e: état manuel, lien: {t:'std', des} | {t:'cde', num, des, fourn} }
+function _besoinObj(v){ return (v && typeof v==='object') ? v : {e: v||''}; }
+
+// Référentiel achats (articles standard + stock, lignes du tableau ACHATS) — chargé à la demande, gardé 5 min
+async function chargerRefBesoins(force){
+  const r = state._refBesoins;
+  if(!force && r && (r.charge || Date.now()-r.t < 300000)) return r;
+  const ref = state._refBesoins = {t:Date.now(), charge:true, std:[], cdes:[], erreur:''};
+  const appel = action => fetch(APPS_SCRIPT_URL,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({action})}).then(x=>x.json()).catch(e=>({ok:false,error:e.message}));
+  const [ach, cf] = await Promise.all([appel('getAchats'), appel('getCommandesFournisseur')]);
+  const kd = d => String(d||'').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/\s+/g,' ');
+  if(ach && ach.ok!==false){
+    const stock = {};
+    (ach.stock_mp||[]).filter(l=>l.statut==='en_stock' && l.type!=='temporaire').forEach(l=>{ const k=kd(l.designation); stock[k]=(stock[k]||0)+(Number(l.quantite)||0); });
+    ref.std = (ach.articles||[]).filter(a=>a.type!=='temporaire' && a.designation)
+      .map(a=>({des:a.designation, unite:a.unite||'', qte:Math.round((stock[kd(a.designation)]||0)*100)/100}))
+      .sort((x,y)=>x.des.localeCompare(y.des,'fr'));
+  } else ref.erreur = 'Articles : '+((ach&&ach.error)||'accès refusé');
+  if(cf && cf.ok){
+    const col = (...n)=>{ for(const x of n){ const c=(cf.colonnes||[]).find(c=>kd(c)===x)||(cf.colonnes||[]).find(c=>kd(c).startsWith(x)); if(c) return c; } return ''; };
+    const cId=(cf.colonnes||[])[0], cDes=col('designation'), cFo=col('fournisseur'), cCh=col('chantier'), cSt=col('statut'), cDispo=col('dispo');
+    ref.cdes = (cf.commandes||[]).map(l=>({num:String(l[cId]||''), des:String(l[cDes]||''), fourn:String(l[cFo]||''), chantier:String(l[cCh]||''), statut:String(l[cSt]||''), dispo:String(l[cDispo]||'').slice(0,10)}))
+      .filter(l=>l.num);
+  } else ref.erreur += (ref.erreur?' · ':'')+'Commandes : '+((cf&&cf.error)||'accès refusé');
+  ref.charge = false; ref.t = Date.now();
+  return ref;
 }
-function openBesoinsMenu(trId, e){
+// État d'un besoin : automatique s'il est lié (stock / statut et date de la commande), sinon l'état saisi
+function etatBesoin(v){
+  const o = _besoinObj(v), l = o.lien, ref = state._refBesoins;
+  if(!l || !ref || ref.charge) return {e:o.e||(l?'commande':''), info: l ? (l.t==='cde' ? l.num : 'stock') : ''};
+  const kd = d => String(d||'').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/\s+/g,' ');
+  if(l.t==='std'){
+    const a = ref.std.find(x=>kd(x.des)===kd(l.des));
+    return a && a.qte>0 ? {e:'couvert', info:'stock '+a.qte+' '+a.unite} : {e:'a_commander', info:'stock vide'};
+  }
+  const c = ref.cdes.find(x=>x.num===l.num && kd(x.des)===kd(l.des)) || ref.cdes.find(x=>x.num===l.num);
+  if(!c) return {e:o.e||'commande', info:l.num+' (introuvable)'};
+  if(/receptionn|recu|livre/.test(kd(c.statut))) return {e:'couvert', info:c.num+' reçue'};
+  const retard = c.dispo && c.dispo < _dateLocaleISO(new Date());
+  return {e:'commande', info:c.num+(c.dispo?' · livr. '+fmtDate(c.dispo):''), retard};
+}
+function besoinsResumeHtml(tr){
+  const b = besoinsDe(tr);
+  const cles = Object.keys(b).filter(k=>BESOINS_ETATS[etatBesoin(b[k]).e]);
+  if(!cles.length) return '<span style="color:var(--text3);font-size:11px;border:1px dashed var(--border2);border-radius:5px;padding:1px 6px">+ renseigner</span>';
+  return cles.map(k=>{
+    const st = etatBesoin(b[k]), e = BESOINS_ETATS[st.e];
+    const rouge = st.retard ? 'background:var(--red-bg);color:var(--red);border:1px solid var(--red-border)' : `background:${e.bg};color:${e.c};border:1px solid ${e.bd}`;
+    return `<span title="${esc(k)} : ${st.retard?'livraison en retard':e.l}${st.info?' — '+esc(st.info):''}" style="display:inline-block;margin:1px 2px 1px 0;font-size:9.5px;font-weight:600;${rouge};border-radius:4px;padding:1px 5px;white-space:nowrap">${st.retard?'⚠':e.i} ${esc(k.split(' ')[0])}${_besoinObj(b[k]).lien?' 🔗':''}</span>`;
+  }).join('');
+}
+async function openBesoinsMenu(trId, e){
   document.querySelectorAll('.statut-menu').forEach(m=>m.remove());
   const tr = state.tranches.find(t=>t.id===trId); if(!tr) return;
   if(!('besoins' in tr)) { alert('⚠ Le serveur (Apps Script) n\'est pas encore à jour pour enregistrer les besoins : publiez la nouvelle version de Code.gs, puis rechargez l\'ERP.'); return; }
-  const b = besoinsDe(tr);
-  const types = [...BESOINS_TYPES, ...Object.keys(b).filter(k=>!BESOINS_TYPES.includes(k))];
   const rect = e.currentTarget.getBoundingClientRect();
   const menu = document.createElement('div');
   menu.className = 'statut-menu';
-  menu.style.cssText = 'position:fixed;z-index:500;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:0 4px 20px rgba(0,0,0,.15);padding:10px 12px;min-width:300px;font-size:12px';
+  menu.style.cssText = 'position:fixed;z-index:500;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:0 4px 20px rgba(0,0,0,.15);padding:10px 12px;width:min(640px,96vw);font-size:12px';
   menu.onclick = ev=>ev.stopPropagation();
-  menu.innerHTML = `<div style="font-weight:700;margin-bottom:6px">Besoins — ${esc(tr.nom)}</div>
-    ${types.map((t,i)=>`<div style="display:flex;align-items:center;gap:8px;margin:3px 0"><span style="flex:1">${esc(t)}</span>
-      <select data-type="${esc(t)}" style="font-size:12px;padding:3px 6px;border:1px solid var(--border);border-radius:6px">
-        <option value="">— non concerné</option>${Object.entries(BESOINS_ETATS).map(([k,v])=>`<option value="${k}" ${b[t]===k?'selected':''}>${v.i} ${v.l}</option>`).join('')}
-      </select></div>`).join('')}
+  menu.innerHTML = '<div style="padding:10px;color:var(--text3)">⟳ Chargement des articles et commandes…</div>';
+  document.body.appendChild(menu);
+  const placer = ()=>{ const mh=menu.offsetHeight, mw=menu.offsetWidth; menu.style.top=Math.max(8,Math.min(rect.bottom+4,window.innerHeight-mh-8))+'px'; menu.style.left=Math.max(8,Math.min(rect.left,window.innerWidth-mw-8))+'px'; };
+  placer();
+  setTimeout(()=>document.addEventListener('click', function f(){ menu.remove(); document.removeEventListener('click', f); }), 0);
+  const ref = await chargerRefBesoins();
+  if(!menu.isConnected) return;
+
+  // Choix proposés : articles standard (avec stock) + lignes de commande du chantier (sinon toutes)
+  const ch = state.chantiers.find(c=>c.id===tr.cid);
+  const kd = d => String(d||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^a-z0-9]+/g,' ').trim();
+  const kch = kd(ch && ch.nom);
+  let cdes = ref.cdes.filter(c=>kch && kd(c.chantier) && (kd(c.chantier).includes(kch) || kch.includes(kd(c.chantier))));
+  if(!cdes.length) cdes = ref.cdes;
+  const choix = new Map();
+  ref.std.forEach(a=>choix.set(`📦 ${a.des} — stock ${a.qte} ${a.unite}`.trim(), {t:'std', des:a.des}));
+  cdes.forEach(c=>choix.set(`🧾 ${c.num} · ${c.fourn} · ${c.des}${c.dispo?' · livr. '+fmtDate(c.dispo):''}`, {t:'cde', num:c.num, des:c.des, fourn:c.fourn}));
+  const texteLien = l => { if(!l) return ''; for(const [t,v] of choix) if(v.t===l.t && (l.t==='std' ? v.des===l.des : v.num===l.num && v.des===l.des)) return t; return l.t==='std' ? '📦 '+l.des : '🧾 '+l.num+' · '+(l.fourn||'')+' · '+(l.des||''); };
+
+  const b = besoinsDe(tr);
+  const types = [...BESOINS_TYPES, ...Object.keys(b).filter(k=>!BESOINS_TYPES.includes(k))];
+  menu.innerHTML = `<div style="font-weight:700;margin-bottom:2px">Besoins — ${esc(tr.nom)}</div>
+    <div style="font-size:10.5px;color:var(--text3);margin-bottom:6px">Lier un article standard (couvert s'il y a du stock) ou une ligne de commande (commandé → couvert à la réception) : l'état se met à jour tout seul.</div>
+    ${ref.erreur?`<div style="font-size:10.5px;color:var(--orange);margin-bottom:6px">⚠ ${esc(ref.erreur)}</div>`:''}
+    <datalist id="besoin-choix">${[...choix.keys()].map(t=>`<option value="${esc(t)}">`).join('')}</datalist>
+    <div style="max-height:60vh;overflow:auto">
+    ${types.map(t=>{ const o=_besoinObj(b[t]); return `<div style="display:flex;align-items:center;gap:6px;margin:3px 0" data-ligne="${esc(t)}">
+      <span style="width:110px;flex-shrink:0">${esc(t)}</span>
+      <select data-etat style="font-size:12px;padding:3px 4px;border:1px solid var(--border);border-radius:6px;width:130px;flex-shrink:0">
+        <option value="">— non concerné</option>${Object.entries(BESOINS_ETATS).map(([k,v])=>`<option value="${k}" ${o.e===k?'selected':''}>${v.i} ${v.l}</option>`).join('')}
+      </select>
+      <input data-lien list="besoin-choix" value="${esc(texteLien(o.lien))}" placeholder="🔗 article std ou n° de commande…" style="flex:1;min-width:0;font-size:11.5px;padding:3px 6px;border:1px solid var(--border);border-radius:6px"/>
+    </div>`; }).join('')}
+    </div>
     <div style="display:flex;gap:6px;margin-top:8px"><input id="besoin-autre" placeholder="Autre besoin…" style="flex:1;font-size:12px;padding:4px 6px;border:1px solid var(--border);border-radius:6px"/>
       <button class="btn btn-sm" id="besoin-ok">Enregistrer</button></div>`;
-  document.body.appendChild(menu);
-  const mh = menu.offsetHeight, mw = menu.offsetWidth;
-  menu.style.top = Math.max(8, Math.min(rect.bottom+4, window.innerHeight-mh-8))+'px';
-  menu.style.left = Math.max(8, Math.min(rect.left, window.innerWidth-mw-8))+'px';
+  placer();
+  // Un lien choisi rend le besoin « concerné » automatiquement
+  menu.querySelectorAll('input[data-lien]').forEach(inp=>inp.onchange=()=>{ const sel=inp.parentNode.querySelector('select[data-etat]'); const l=choix.get(inp.value.trim()); if(l && !sel.value) sel.value = l.t==='std'?'couvert':'commande'; });
   menu.querySelector('#besoin-ok').onclick = ()=>{
-    const nb = {};
-    menu.querySelectorAll('select[data-type]').forEach(sel=>{ if(sel.value) nb[sel.dataset.type] = sel.value; });
-    const autre = menu.querySelector('#besoin-autre').value.trim(); if(autre) nb[autre] = 'a_commander';
+    const nb = {}, inconnus = [];
+    menu.querySelectorAll('[data-ligne]').forEach(div=>{
+      const t = div.dataset.ligne, etat = div.querySelector('select[data-etat]').value, txt = div.querySelector('input[data-lien]').value.trim();
+      const ancien = _besoinObj(b[t]).lien;
+      const lien = !txt ? null : (choix.get(txt) || (ancien && txt===texteLien(ancien) ? ancien : null));
+      if(txt && !lien) inconnus.push(t+' : « '+txt+' »');
+      if(!etat && !lien) return;
+      nb[t] = lien ? {e:etat||'commande', lien} : etat;
+    });
+    if(inconnus.length && !confirm('Lien non reconnu (choisir dans la liste proposée) :\n'+inconnus.join('\n')+'\n\nEnregistrer sans ces liens ?')) return;
+    const autre = menu.querySelector('#besoin-autre').value.trim(); if(autre && !nb[autre]) nb[autre] = 'a_commander';
     tr.besoins = Object.keys(nb).length ? JSON.stringify(nb) : '';
     menu.remove(); scheduleSave(); renderPlanningGlobal(); toast('Besoins de la tranche enregistrés');
   };
-  setTimeout(()=>document.addEventListener('click', function f(){ menu.remove(); document.removeEventListener('click', f); }), 0);
 }
 function exportPlanningGlobalCSV(){
   // Mêmes lignes et mêmes calculs que le tableau affiché (filtres compris)
@@ -9349,7 +9454,7 @@ function exportPlanningGlobalCSV(){
   const c = v => '"'+String(v===undefined||v===null?'':v).replace(/"/g,'""')+'"';
   let csv = 'Chantier;Tranche;Ateliers à faire;Ateliers terminés;Début atelier;Fin prod;Date CTVX;Marge (j);Statut;Statut taille;Besoins;OF terminés;OF total\n';
   (window._pgRows||[]).forEach(r=>{
-    csv += [r.ch.nom, r.tr.nom, r.ateliersPlanifies.join(' '), r.ateliersFinis.join(' '), r.dateDebut||'', r.dateFinProd||'', r.dateCTVX||'', r.marge===null?'':r.marge, r.statutCTVX, (TAILLE_ETATS[r.etatTaille.etat]||{}).court||'', Object.entries(besoinsDe(r.tr)).map(([k,v])=>k+' : '+((BESOINS_ETATS[v]||{}).l||v)).join(' / '), r.nbOfsFinis, r.nbOfs].map(c).join(';')+'\n';
+    csv += [r.ch.nom, r.tr.nom, r.ateliersPlanifies.join(' '), r.ateliersFinis.join(' '), r.dateDebut||'', r.dateFinProd||'', r.dateCTVX||'', r.marge===null?'':r.marge, r.statutCTVX, (TAILLE_ETATS[r.etatTaille.etat]||{}).court||'', Object.entries(besoinsDe(r.tr)).map(([k,v])=>{ const st=etatBesoin(v); return k+' : '+((BESOINS_ETATS[st.e]||{}).l||'')+(st.info?' ('+st.info+')':''); }).join(' / '), r.nbOfsFinis, r.nbOfs].map(c).join(';')+'\n';
   });
   const blob=new Blob(['\uFEFF'+csv],{type:'text/csv;charset=utf-8'});
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);
@@ -12165,6 +12270,85 @@ function openTailleMenu(kind, id, e){
 // ═══ FICHIERS DE TAILLE (.bvx) LUS SUR LE SERVEUR ════════════════════════════
 // Arborescence : 1- A FAIRE_HUNDEGGER / <CHANTIER> / Ph<NN> - <NOM PHASE> / <CHANTIER>_PH<NN>_<…>.bvx
 // Stockage : phase.fichiers_taille = JSON [{n: nom, d: date de modif ISO, s: taille en octets, c: chemin relatif}]
+// Vue « Fichiers de taille » : nomenclature Chantier → Tranche → Phase → fichiers .bvx
+function revoirRapportFichiersTaille(){ try{ const r = JSON.parse(localStorage.getItem('erp_ft_dernier_rapport')||'null'); if(r) _ftRapport(r); }catch(e){} }
+function basculerFT(id){ state._ftFerme = state._ftFerme || {}; state._ftFerme[id] = !state._ftFerme[id]; renderFichiersTaille(); }
+function renderFichiersTaille(){
+  const el = document.getElementById('ft-content'); if(!el) return;
+  const kd = v => String(v||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'');
+  const q = kd(document.getElementById('ft-search')?.value).trim();
+  const fCh = document.getElementById('ft-filtre-chantier')?.value || '';
+  const fPh = document.getElementById('ft-filtre')?.value || '';
+  const avecTermines = !!document.getElementById('ft-termines')?.checked;
+  const ferme = state._ftFerme || {};
+  // liste des chantiers du filtre
+  const selCh = document.getElementById('ft-filtre-chantier');
+  if(selCh && selCh.options.length<=1) state.chantiers.slice().sort((a,b)=>String(a.nom).localeCompare(String(b.nom),'fr')).forEach(c=>{ const o=document.createElement('option'); o.value=c.id; o.textContent=c.nom; selCh.appendChild(o); });
+
+  const fin = st => st==='termine' || st==='livre';
+  const fmt = d => d ? new Date(d).toLocaleString('fr-FR',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}) : '';
+  let nbTr=0, nbPh=0, nbPhAvec=0, nbFichiers=0;
+  const blocs = [];
+  state.chantiers.slice().sort((a,b)=>String(a.nom).localeCompare(String(b.nom),'fr')).forEach(ch=>{
+    if(fCh && ch.id!==fCh) return;
+    const trs = state.tranches.filter(t=>t.cid===ch.id && (avecTermines || !fin(t.statut_erp))).sort((a,b)=>String(a.nom).localeCompare(String(b.nom),'fr'));
+    const lignesTr = [];
+    trs.forEach(tr=>{
+      let phs = state.phases.filter(p=>p.tid===tr.id && (avecTermines || !fin(p.statut)))
+        .sort((a,b)=>String(a.num).localeCompare(String(b.num),'fr',{numeric:true}));
+      phs = phs.map(p=>({p, fs:fichiersTailleDe(p)}));
+      if(fPh==='avec') phs = phs.filter(x=>x.fs.length);
+      if(fPh==='sans') phs = phs.filter(x=>!x.fs.length);
+      if(q){
+        const okTr = kd(ch.nom+' '+tr.nom).includes(q);
+        if(!okTr) phs = phs.filter(x=>kd(x.p.num+' '+x.p.nom).includes(q) || x.fs.some(f=>kd(f.n).includes(q)));
+      }
+      if(!phs.length) return;
+      nbTr++; nbPh += phs.length; nbPhAvec += phs.filter(x=>x.fs.length).length;
+      const nbF = phs.reduce((s,x)=>s+x.fs.length,0); nbFichiers += nbF;
+      const ouvert = !ferme[tr.id];
+      lignesTr.push(`<div style="border:1px solid var(--border);border-radius:9px;margin:6px 0;background:var(--surface);overflow:hidden">
+        <div onclick="basculerFT('${tr.id}')" style="display:flex;align-items:center;gap:10px;padding:8px 12px;cursor:pointer;background:var(--bg)">
+          <span style="width:12px;color:var(--text3)">${ouvert?'▾':'▸'}</span>
+          <span style="font-weight:700;flex:1">${esc(tr.nom)}</span>
+          <span style="font-size:11px;color:var(--text3)">${phs.length} phase(s)</span>
+          <span style="font-size:11px;font-weight:700;color:${nbF?'var(--blue)':'var(--orange)'}">📄 ${nbF} fichier(s)</span>
+        </div>
+        ${ouvert ? phs.map(({p,fs})=>`
+          <div style="border-top:1px solid var(--border);padding:6px 12px 6px 34px">
+            <div style="display:flex;align-items:center;gap:10px">
+              <span style="min-width:60px;font-weight:700;color:var(--blue);font-family:'DM Mono',monospace;font-size:12px">${esc(p.num||'')}</span>
+              <span style="flex:1;font-size:12px">${esc(p.nom||'')}</span>
+              ${tailleBadgeHtml(tailleEtatPhase(p,tr))}
+              <span style="font-size:11px;min-width:80px;text-align:right;color:${fs.length?'var(--text2)':'var(--orange)'}">${fs.length ? fs.length+' fichier(s)' : 'aucun fichier'}</span>
+            </div>
+            ${fs.length ? `<table style="width:calc(100% - 70px);margin:4px 0 2px 70px;border-collapse:collapse;font-size:11px">
+              ${fs.map(f=>`<tr style="border-top:1px dashed var(--border)">
+                <td style="padding:3px 6px;font-family:'DM Mono',monospace" title="${esc(f.c||'')}">📄 ${esc(f.n)}</td>
+                <td style="padding:3px 6px;color:var(--text3);white-space:nowrap;width:130px">${esc(fmt(f.d))}</td>
+                <td style="padding:3px 6px;color:var(--text3);white-space:nowrap;width:60px;text-align:right">${Math.max(1,Math.round((f.s||0)/1024))} Ko</td>
+              </tr>`).join('')}</table>` : ''}
+          </div>`).join('') : ''}
+      </div>`);
+    });
+    if(lignesTr.length) blocs.push(`<div style="margin-top:14px"><div style="font-size:12px;font-weight:800;letter-spacing:.04em;color:var(--text2);text-transform:uppercase">${esc(ch.nom)}</div>${lignesTr.join('')}</div>`);
+  });
+
+  let rapport = null; try{ rapport = JSON.parse(localStorage.getItem('erp_ft_dernier_rapport')||'null'); }catch(e){}
+  const serveurAJour = !state.phases.length || state.phases.some(p=>'fichiers_taille' in p);
+  el.innerHTML = `
+    ${serveurAJour ? '' : `<div style="margin:10px 0;padding:10px 12px;border-radius:8px;background:var(--orange-bg);border:1px solid var(--orange-border);color:var(--orange);font-weight:600;font-size:12px">⚠ Le serveur (Apps Script) ne renvoie pas encore les fichiers de taille : publiez la nouvelle version de Code.gs (Déployer → Gérer les déploiements → ✏ → Nouvelle version), puis rechargez l'ERP. Tant que ce n'est pas fait, la liste lue est perdue au rechargement.</div>`}
+    <div style="display:flex;gap:18px;flex-wrap:wrap;align-items:center;margin:10px 0;font-size:12px;color:var(--text2)">
+      <span><b>${nbTr}</b> tranche(s)</span><span><b>${nbPh}</b> phase(s)</span>
+      <span style="color:var(--green)"><b>${nbPhAvec}</b> avec fichiers</span><span style="color:var(--orange)"><b>${nbPh-nbPhAvec}</b> sans fichier</span>
+      <span><b>${nbFichiers}</b> fichier(s) .bvx</span>
+      <span style="flex:1"></span>
+      ${rapport ? `<span style="color:var(--text3)">Dernière lecture sur ce poste : ${esc(fmt(rapport.t))} — ${rapport.total} fichier(s) lu(s)${rapport.nonRattaches.length?`, <a href="#" onclick="revoirRapportFichiersTaille();return false" style="color:var(--orange);font-weight:700">${rapport.nonRattaches.length} non rattaché(s)</a>`:''}</span>` : '<span style="color:var(--text3)">Aucune lecture faite sur ce poste : cliquez sur « 📂 Lire les fichiers de taille »</span>'}
+      <a href="#" onclick="state._ftFerme={};renderFichiersTaille();return false" style="color:var(--blue)">tout déplier</a>
+      <a href="#" onclick="state._ftFerme=Object.fromEntries(state.tranches.map(t=>[t.id,true]));renderFichiersTaille();return false" style="color:var(--blue)">tout replier</a>
+    </div>
+    ${blocs.join('') || '<div style="text-align:center;padding:2rem;color:var(--text3)">Aucune phase pour ces critères.</div>'}`;
+}
 function fichiersTailleDe(ph){ try{ const a = JSON.parse(ph && ph.fichiers_taille || '[]'); return Array.isArray(a) ? a : []; }catch(e){ return []; } }
 function fichiersTailleHtml(ph){
   const fs = fichiersTailleDe(ph); if(!fs.length) return '';
@@ -12268,10 +12452,12 @@ function appliquerFichiersTaille(fichiers){
   try{ localStorage.setItem('erp_ft_dernier_scan', new Date().toISOString()); }catch(e){}
   if(majListes || nouveauxDispo){ scheduleSave(); renderPlanning(); }
   renderSuiviProd();
+  if(document.getElementById('screen-fichiers-taille')?.classList.contains('active')) renderFichiersTaille();
   const serveurAJour = !state.phases.length || state.phases.some(p=>'fichiers_taille' in p);
   _ftRapport({total:fichiers.length, phases:parPhase.size, majListes, nouveauxDispo, nouveauxFichiers, nonRattaches, serveurAJour});
 }
 function _ftRapport(r){
+  try{ localStorage.setItem('erp_ft_dernier_rapport', JSON.stringify({...r, t:new Date().toISOString(), nonRattaches:r.nonRattaches.map(x=>({f:{c:x.f.c}, raison:x.raison}))})); }catch(e){}
   document.getElementById('ft-rapport')?.remove();
   const d = document.createElement('div');
   d.id = 'ft-rapport';
