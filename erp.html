@@ -1065,6 +1065,11 @@ td[data-c="ass"],td[data-c="equ"],td[data-c="tai"]{padding-left:2px!important;pa
         <option value="en_attente">En attente</option>
       </select>
     </div>
+    <div class="field" id="mph-tranche-zone" style="margin-top:10px;display:none">
+      <label>Tranche</label>
+      <select id="mph-tranche" onchange="majDeplacementPhase()" style="width:100%;padding:8px;border:1px solid var(--border);border-radius:8px;font-family:inherit;font-size:13px"></select>
+      <div id="mph-autres" style="display:none;margin-top:8px;padding:8px 10px;background:var(--bg);border:1px solid var(--border);border-radius:8px;font-size:12px"></div>
+    </div>
     <div class="modal-footer">
       <button class="btn" onclick="closeModal('modal-ph')">Annuler</button>
       <button class="btn btn-primary" onclick="savePhase()">Enregistrer</button>
@@ -4588,15 +4593,52 @@ function deleteTranche(id){
 }
 
 // ═══ PHASE CRUD ═══════════════════════════════════════════════════════════
-function openAddPhase(tid){const ex=state.phases.filter(p=>p.tid===tid);_ctx={type:'add',tid};document.getElementById('mph-title').textContent='Nouvelle phase';document.getElementById('mph-num').value='Ph'+String(ex.length+1).padStart(2,'0');document.getElementById('mph-nom').value='';document.getElementById('mph-statut').value='planifie';document.getElementById('modal-ph').classList.add('show');}
-function openEditPhase(id){const p=state.phases.find(x=>x.id===id);if(!p)return;_ctx={type:'edit',id};document.getElementById('mph-title').textContent='Modifier la phase';document.getElementById('mph-num').value=p.num||'';document.getElementById('mph-nom').value=p.nom;document.getElementById('mph-statut').value=p.statut||'planifie';document.getElementById('modal-ph').classList.add('show');}
+function openAddPhase(tid){const ex=state.phases.filter(p=>p.tid===tid);_ctx={type:'add',tid};document.getElementById('mph-tranche-zone').style.display='none';document.getElementById('mph-title').textContent='Nouvelle phase';document.getElementById('mph-num').value='Ph'+String(ex.length+1).padStart(2,'0');document.getElementById('mph-nom').value='';document.getElementById('mph-statut').value='planifie';document.getElementById('modal-ph').classList.add('show');}
+function openEditPhase(id){const p=state.phases.find(x=>x.id===id);if(!p)return;_ctx={type:'edit',id};document.getElementById('mph-title').textContent='Modifier la phase';document.getElementById('mph-num').value=p.num||'';document.getElementById('mph-nom').value=p.nom;document.getElementById('mph-statut').value=p.statut||'planifie';remplirTranchePhase(p);document.getElementById('modal-ph').classList.add('show');}
+// Changement de tranche d'une phase (ses articles la suivent) — tranches du même chantier en premier
+function remplirTranchePhase(p){
+  const zone=document.getElementById('mph-tranche-zone'), sel=document.getElementById('mph-tranche');
+  const tr=state.tranches.find(t=>t.id===p.tid); if(!tr){ zone.style.display='none'; return; }
+  const parNom=(a,b)=>String(a.nom).localeCompare(String(b.nom),'fr');
+  const ch=state.chantiers.find(c=>c.id===tr.cid);
+  const memes=state.tranches.filter(t=>t.cid===tr.cid).sort(parNom);
+  const autres=state.tranches.filter(t=>t.cid!==tr.cid).sort((a,b)=>{ const ca=state.chantiers.find(c=>c.id===a.cid), cb=state.chantiers.find(c=>c.id===b.cid); return String(ca&&ca.nom).localeCompare(String(cb&&cb.nom),'fr')||parNom(a,b); });
+  sel.innerHTML=`<optgroup label="${esc(ch?ch.nom:'Chantier')}">${memes.map(t=>`<option value="${t.id}"${t.id===tr.id?' selected':''}>${esc(t.nom)}${t.id===tr.id?' (actuelle)':''}</option>`).join('')}</optgroup>`
+    +(autres.length?`<optgroup label="Autres chantiers">${autres.map(t=>`<option value="${t.id}">${esc(t.nom)}</option>`).join('')}</optgroup>`:'');
+  zone.style.display=''; majDeplacementPhase();
+}
+// Si la tranche change : proposer de déplacer aussi d'autres phases de la tranche d'origine
+function majDeplacementPhase(){
+  const p=state.phases.find(x=>x.id===_ctx.id), box=document.getElementById('mph-autres'); if(!p||!box) return;
+  const dest=document.getElementById('mph-tranche').value;
+  const autres=state.phases.filter(x=>x.tid===p.tid && x.id!==p.id).sort((a,b)=>String(a.num).localeCompare(String(b.num),'fr',{numeric:true}));
+  if(dest===p.tid || !autres.length){ box.style.display='none'; box.innerHTML=''; return; }
+  box.style.display='';
+  box.innerHTML=`<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px"><b>Déplacer aussi :</b><a href="#" onclick="document.querySelectorAll('#mph-autres input[data-ph]').forEach(c=>c.checked=true);return false">tout cocher</a><a href="#" onclick="document.querySelectorAll('#mph-autres input[data-ph]').forEach(c=>c.checked=false);return false">tout décocher</a></div>
+    <div style="display:flex;flex-wrap:wrap;gap:4px 14px;max-height:120px;overflow:auto">${autres.map(x=>`<label style="display:flex;align-items:center;gap:4px;cursor:pointer;white-space:nowrap"><input type="checkbox" data-ph="${x.id}"/> ${esc(x.num||'')}${x.nom&&x.nom!==x.num?' '+esc(x.nom):''}</label>`).join('')}</div>`;
+}
 function savePhase(){
   const nom=document.getElementById('mph-nom').value.trim();if(!nom)return;
   const num=normPhaseNum(document.getElementById('mph-num').value.trim());
   const statut=document.getElementById('mph-statut').value||'planifie';
   if(_ctx.type==='add'){const p={id:uid(),tid:_ctx.tid,num,nom,statut,open:false};state.phases.push(p);}
-  else{const p=state.phases.find(x=>x.id===_ctx.id);if(p){p.num=num;p.nom=nom;p.statut=statut;}}
-  closeModal('modal-ph');scheduleSave();renderAll();toast('Phase enregistrée');
+  else{
+    const p=state.phases.find(x=>x.id===_ctx.id);
+    if(p){
+      const dest=document.getElementById('mph-tranche-zone').style.display!=='none' ? document.getElementById('mph-tranche').value : p.tid;
+      const aDeplacer = dest && dest!==p.tid ? [p, ...[...document.querySelectorAll('#mph-autres input[data-ph]:checked')].map(c=>state.phases.find(x=>x.id===c.dataset.ph)).filter(Boolean)] : [];
+      if(aDeplacer.length){
+        const trDest=state.tranches.find(t=>t.id===dest);
+        const cles=new Set(state.phases.filter(x=>x.tid===dest).map(x=>clePhaseNum(x.num)));
+        const doublons=aDeplacer.filter(x=>cles.has(clePhaseNum(x===p?num:x.num))).map(x=>x===p?num:x.num);
+        if(!confirm(`Déplacer ${aDeplacer.length} phase(s) (et leurs articles) vers la tranche :\n${trDest?trDest.nom:''} ?`+(doublons.length?`\n\n⚠ Numéro(s) déjà présent(s) dans cette tranche : ${doublons.join(', ')}`:''))) return;
+      }
+      p.num=num;p.nom=nom;p.statut=statut;
+      aDeplacer.forEach(x=>{ x.tid=dest; });
+      if(aDeplacer.length){ const t=state.tranches.find(t=>t.id===dest); if(t) t.open=true; toast(aDeplacer.length+' phase(s) déplacée(s)'); }
+    }
+  }
+  closeModal('modal-ph');scheduleSave();renderAll();if(_ctx.type!=='edit'||!document.getElementById('mph-autres').innerHTML)toast('Phase enregistrée');
 }
 function deletePhase(id){
   if(!confirm('Supprimer cette phase et tous ses articles ?'))return;
