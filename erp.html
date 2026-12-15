@@ -9141,6 +9141,7 @@ function initPlanningGlobal(){
 }
 
 function renderPlanningGlobal(){
+  _pcuDemander();
   if(!state._refBesoins && state.tranches.some(t=>String(t.besoins||'').includes('"lien"'))) chargerRefBesoins().then(()=>{ if(document.getElementById('pg-content')) renderPlanningGlobal(); });
   const q = (document.getElementById('pg-search')?.value||'').toLowerCase().trim();
   const filtChantier = document.getElementById('pg-filtre-chantier')?.value||'';
@@ -9225,7 +9226,12 @@ function renderPlanningGlobal(){
       // Avancement = part des OF terminés (les articles ne sont presque jamais renseignés)
       const av = nbOfs ? Math.round(nbOfsFinis*100/nbOfs) : (arts.length ? Math.round(arts.reduce((s,a)=>s+(+a.avancement||0),0)/arts.length) : 0);
 
-      rows.push({ch, tr, dateDebutBE, dateDebutProd, dateCTVX, statutCTVX, joursRestants, marge, av, nbArts:arts.length, dateDebut, dateFinProd: finPlanifiee, finUsinage: usinageAFaire ? finUsinage : '', ateliersPlanifies, ateliersFinis, nbOfs, nbOfsFinis, etatTaille});
+      // Date clé : début de prod si la tranche a de l'assemblage / équipement, sinon date de besoin (CTVX) pour l'usinage seul
+      const avecProd = besoinProdDates(tr, ofsTous);
+      const dateCle = avecProd ? (dateDebut || dateCTVX) : dateCTVX;
+      const typeCle = avecProd ? (dateDebut ? 'début prod' : 'CTVX (prod non planifiée)') : 'CTVX — usinage seul';
+      const fichiers = phs.filter(p=>p.statut!=='termine' && p.statut!=='livre').flatMap(p=>fichiersTailleDe(p));
+      rows.push({dateCle, typeCle, avecProd, fichiers, ch, tr, dateDebutBE, dateDebutProd, dateCTVX, statutCTVX, joursRestants, marge, av, nbArts:arts.length, dateDebut, dateFinProd: finPlanifiee, finUsinage: usinageAFaire ? finUsinage : '', ateliersPlanifies, ateliersFinis, nbOfs, nbOfsFinis, etatTaille});
     });
   });
 
@@ -9235,22 +9241,15 @@ function renderPlanningGlobal(){
   }
 
   window._pgRows = rows;
-  // Trier par date_debut (depuis suivi_prod), puis CTVX en fallback
-  rows.sort((a,b)=>{
-    if(a.dateDebut && b.dateDebut) return a.dateDebut.localeCompare(b.dateDebut);
-    if(a.dateDebut) return -1;
-    if(b.dateDebut) return 1;
-    const order={retard:0,urgent:1,ok:2,vide:3};
-    if(order[a.statutCTVX]!==order[b.statutCTVX]) return order[a.statutCTVX]-order[b.statutCTVX];
-    if(a.dateCTVX&&b.dateCTVX) return a.dateCTVX.localeCompare(b.dateCTVX);
-    return 0;
-  });
+  // Tri par date clé (début prod si assemblage, sinon CTVX), les tranches sans date à la fin
+  rows.sort((a,b)=> (a.dateCle||'9999').localeCompare(b.dateCle||'9999') || String(a.tr.nom).localeCompare(String(b.tr.nom),'fr'));
 
   const html = `
     <div style="font-size:11px;color:var(--text3);margin-bottom:8px">${rows.length} tranche${rows.length>1?'s':''} affichée${rows.length>1?'s':''}</div>
     <div class="table-wrap">
       <table>
         <thead><tr>
+          <th style="width:105px" title="Début de prod si la tranche a de l'assemblage ou de l'équipement ; date de besoin (CTVX) si usinage seul. Tri du tableau.">Date clé</th>
           <th>Chantier</th>
           <th>Tranche</th>
           <th style="width:110px">Atelier</th>
@@ -9258,10 +9257,10 @@ function renderPlanningGlobal(){
           <th style="width:110px" title="Dernière date de fin des OF encore à faire (Planning Production)">Fin prod</th>
           <th style="width:110px">Date CTVX</th>
           <th style="width:100px" title="Fichier de taille : état le moins avancé des phases de la tranche">Statut taille</th>
+          <th style="width:140px" title="Fichiers de taille de la tranche dans le plan de charge usinage : Source = planifié (date de sortie prévue), Sauvegarde = usiné">Statut usinage</th>
           <th style="width:170px" title="Approvisionnements de la tranche (iso, bardage, tôlerie…) — cliquer pour renseigner">Besoins couverts</th>
           <th style="width:100px">Avancement</th>
           <th style="width:90px">Statut CTVX</th>
-          <th style="width:60px">Articles</th>
         </tr></thead>
         <tbody>
           ${rows.map((r,i)=>{
@@ -9278,7 +9277,9 @@ function renderPlanningGlobal(){
 
             const avColor=r.av>=80?'var(--green)':r.av>0?'var(--blue)':'var(--text3)';
 
+            const cleRetard = r.dateCle && r.dateCle < _dateLocaleISO(today);
             return `<tr style="${bg}border-bottom:1px solid var(--border)">
+              <td style="white-space:nowrap">${r.dateCle?`<span class="dp ${cleRetard?'dp-red':'dp-green'}" style="font-weight:700">${fmtDate(r.dateCle)}</span>`:'<span style="color:var(--text3);font-size:11px">—</span>'}<div style="font-size:9px;color:var(--text3);margin-top:2px">${esc(r.typeCle)}</div></td>
               <td style="font-weight:600;font-size:12px">${esc(r.ch.nom)}</td>
               <td style="font-size:12px;max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(r.tr.nom)}">${esc(r.tr.nom)}</td>
               <td>${(r.ateliersPlanifies.length||r.ateliersFinis.length)
@@ -9289,6 +9290,7 @@ function renderPlanningGlobal(){
               <td>${r.dateFinProd?`<span class="dp ${r.marge!==null&&r.marge<0?'dp-red':'dp-purple'}">${fmtDate(r.dateFinProd)}</span>`:'<span style="color:var(--text3);font-size:11px">—</span>'}</td>
               <td>${r.dateCTVX?`<span class="dp dp-orange">${fmtDate(r.dateCTVX)}</span>`:'<span style="color:var(--text3);font-size:11px">—</span>'}</td>
               <td>${tailleBadgeHtml(r.etatTaille.etat)}${(()=>{ const n=state.phases.filter(p=>p.tid===r.tr.id).reduce((s,p)=>s+fichiersTailleDe(p).length,0); return n?`<a href="#" onclick="event.stopPropagation();document.getElementById('ft-search').value=${esc(JSON.stringify(r.tr.nom))};showScreen('fichiers-taille');return false" title="Voir les fichiers de taille de la tranche" style="display:block;font-size:9.5px;color:var(--blue);margin-top:2px">📄 ${n} fichier(s)</a>`:''; })()}${r.etatTaille.detail?`<div style="font-size:9px;color:var(--text3);margin-top:2px">${esc(r.etatTaille.detail)}</div>`:''}</td>
+              <td>${badgeUsinageResume(r.fichiers, r.avecProd ? r.dateDebut : r.dateCTVX)}</td>
               <td onclick="event.stopPropagation();openBesoinsMenu('${r.tr.id}',event)" style="cursor:pointer" title="Cliquer pour renseigner les besoins de la tranche">${besoinsResumeHtml(r.tr)}</td>
               <td>
                 <div style="display:flex;align-items:center;gap:6px">
@@ -9299,7 +9301,6 @@ function renderPlanningGlobal(){
                 </div>
               </td>
               <td>${ctvxBadge}</td>
-              <td style="text-align:center;font-size:12px;color:var(--text2)">${r.nbArts||'—'}</td>
             </tr>`;
           }).join('')}
         </tbody>
@@ -9317,6 +9318,13 @@ function etatTailleGlobal(tr, phs){
   const min = etats.reduce((m,e)=>TAILLE_RANG[e]<TAILLE_RANG[m]?e:m, etats[0]);
   const nb = etats.filter(e=>e===min).length;
   return {etat:min, detail: phs.length>1 ? nb+'/'+phs.length+' phase(s)' : ''};
+}
+// La tranche a-t-elle de la production en atelier (assemblage / équipement) ? DATES d'abord, sinon un OF hors usinage
+function besoinProdDates(tr, ofs){
+  const k = String(tr.nom||'').trim().toLowerCase();
+  const rows = (state.dates_erp||[]).filter(d=>String(d.tranche||'').trim().toLowerCase()===k);
+  if(rows.length) return rows.some(d=>d.assemblage||d.equipement);
+  return (ofs||[]).length>0;
 }
 // Tranche « usinage seul » d'après DATES : besoin atelier, ni assemblage ni équipement
 function estUsinageSeulDates(tr){
@@ -9381,7 +9389,10 @@ function besoinsResumeHtml(tr){
   return cles.map(k=>{
     const st = etatBesoin(b[k]), e = BESOINS_ETATS[st.e];
     const rouge = st.retard ? 'background:var(--red-bg);color:var(--red);border:1px solid var(--red-border)' : `background:${e.bg};color:${e.c};border:1px solid ${e.bd}`;
-    return `<span title="${esc(k)} : ${st.retard?'livraison en retard':e.l}${st.info?' — '+esc(st.info):''}" style="display:inline-block;margin:1px 2px 1px 0;font-size:9.5px;font-weight:600;${rouge};border-radius:4px;padding:1px 5px;white-space:nowrap">${st.retard?'⚠':e.i} ${esc(k.split(' ')[0])}${_besoinObj(b[k]).lien?' 🔗':''}</span>`;
+    const com = _besoinObj(b[k]).c || '';
+    const chip = `<span title="${esc(k)} : ${st.retard?'livraison en retard':e.l}${st.info?' — '+esc(st.info):''}${com?' — 💬 '+esc(com):''}" style="display:inline-block;margin:1px 2px 1px 0;font-size:9.5px;font-weight:600;${rouge};border-radius:4px;padding:1px 5px;white-space:nowrap">${st.retard?'⚠':e.i} ${esc(k.split(' ')[0])}${_besoinObj(b[k]).lien?' 🔗':''}</span>`;
+    const info = com || (st.e!=='couvert' && st.info && _besoinObj(b[k]).lien && _besoinObj(b[k]).lien.t==='cde' ? st.info : '');
+    return info ? `<div style="display:flex;align-items:center;gap:4px;margin:1px 0">${chip}<span style="font-size:9.5px;color:var(--text2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:140px" title="${esc(info)}">${esc(info)}</span></div>` : chip;
   }).join('');
 }
 async function openBesoinsMenu(trId, e){
@@ -9391,7 +9402,7 @@ async function openBesoinsMenu(trId, e){
   const rect = e.currentTarget.getBoundingClientRect();
   const menu = document.createElement('div');
   menu.className = 'statut-menu';
-  menu.style.cssText = 'position:fixed;z-index:500;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:0 4px 20px rgba(0,0,0,.15);padding:10px 12px;width:min(640px,96vw);font-size:12px';
+  menu.style.cssText = 'position:fixed;z-index:500;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:0 4px 20px rgba(0,0,0,.15);padding:10px 12px;width:min(880px,96vw);font-size:12px';
   menu.onclick = ev=>ev.stopPropagation();
   menu.innerHTML = '<div style="padding:10px;color:var(--text3)">⟳ Chargement des articles et commandes…</div>';
   document.body.appendChild(menu);
@@ -9425,6 +9436,7 @@ async function openBesoinsMenu(trId, e){
         <option value="">— non concerné</option>${Object.entries(BESOINS_ETATS).map(([k,v])=>`<option value="${k}" ${o.e===k?'selected':''}>${v.i} ${v.l}</option>`).join('')}
       </select>
       <input data-lien list="besoin-choix" value="${esc(texteLien(o.lien))}" placeholder="🔗 article std ou n° de commande…" style="flex:1;min-width:0;font-size:11.5px;padding:3px 6px;border:1px solid var(--border);border-radius:6px"/>
+      <input data-com value="${esc(o.c||'')}" placeholder="💬 commentaire (cde, livraison prévue…)" style="width:210px;flex-shrink:0;font-size:11.5px;padding:3px 6px;border:1px solid var(--border);border-radius:6px"/>
     </div>`; }).join('')}
     </div>
     <div style="display:flex;gap:6px;margin-top:8px"><input id="besoin-autre" placeholder="Autre besoin…" style="flex:1;font-size:12px;padding:4px 6px;border:1px solid var(--border);border-radius:6px"/>
@@ -9435,12 +9447,12 @@ async function openBesoinsMenu(trId, e){
   menu.querySelector('#besoin-ok').onclick = ()=>{
     const nb = {}, inconnus = [];
     menu.querySelectorAll('[data-ligne]').forEach(div=>{
-      const t = div.dataset.ligne, etat = div.querySelector('select[data-etat]').value, txt = div.querySelector('input[data-lien]').value.trim();
+      const t = div.dataset.ligne, etat = div.querySelector('select[data-etat]').value, txt = div.querySelector('input[data-lien]').value.trim(), com = div.querySelector('input[data-com]').value.trim();
       const ancien = _besoinObj(b[t]).lien;
       const lien = !txt ? null : (choix.get(txt) || (ancien && txt===texteLien(ancien) ? ancien : null));
       if(txt && !lien) inconnus.push(t+' : « '+txt+' »');
-      if(!etat && !lien) return;
-      nb[t] = lien ? {e:etat||'commande', lien} : etat;
+      if(!etat && !lien && !com) return;
+      nb[t] = (lien || com) ? Object.assign({e:etat||(lien?'commande':'a_commander')}, lien?{lien}:{}, com?{c:com}:{}) : etat;
     });
     if(inconnus.length && !confirm('Lien non reconnu (choisir dans la liste proposée) :\n'+inconnus.join('\n')+'\n\nEnregistrer sans ces liens ?')) return;
     const autre = menu.querySelector('#besoin-autre').value.trim(); if(autre && !nb[autre]) nb[autre] = 'a_commander';
@@ -9452,9 +9464,10 @@ function exportPlanningGlobalCSV(){
   // Mêmes lignes et mêmes calculs que le tableau affiché (filtres compris)
   renderPlanningGlobal();
   const c = v => '"'+String(v===undefined||v===null?'':v).replace(/"/g,'""')+'"';
-  let csv = 'Chantier;Tranche;Ateliers à faire;Ateliers terminés;Début atelier;Fin prod;Date CTVX;Marge (j);Statut;Statut taille;Besoins;OF terminés;OF total\n';
+  let csv = 'Date clé;Type date clé;Statut usinage;Chantier;Tranche;Ateliers à faire;Ateliers terminés;Début atelier;Fin prod;Date CTVX;Marge (j);Statut;Statut taille;Besoins;OF terminés;OF total\n';
   (window._pgRows||[]).forEach(r=>{
-    csv += [r.ch.nom, r.tr.nom, r.ateliersPlanifies.join(' '), r.ateliersFinis.join(' '), r.dateDebut||'', r.dateFinProd||'', r.dateCTVX||'', r.marge===null?'':r.marge, r.statutCTVX, (TAILLE_ETATS[r.etatTaille.etat]||{}).court||'', Object.entries(besoinsDe(r.tr)).map(([k,v])=>{ const st=etatBesoin(v); return k+' : '+((BESOINS_ETATS[st.e]||{}).l||'')+(st.info?' ('+st.info+')':''); }).join(' / '), r.nbOfsFinis, r.nbOfs].map(c).join(';')+'\n';
+    const u = statutUsinageFichiers(r.fichiers);
+    csv += [r.dateCle||'', r.typeCle, r.fichiers.length ? `${u.us}/${u.n} usinés, ${u.pl} planifiés (fin ${u.finPrevue||'?'}), ${u.np} non planifiés` : 'pas de fichier', r.ch.nom, r.tr.nom, r.ateliersPlanifies.join(' '), r.ateliersFinis.join(' '), r.dateDebut||'', r.dateFinProd||'', r.dateCTVX||'', r.marge===null?'':r.marge, r.statutCTVX, (TAILLE_ETATS[r.etatTaille.etat]||{}).court||'', Object.entries(besoinsDe(r.tr)).map(([k,v])=>{ const st=etatBesoin(v), c=_besoinObj(v).c; return k+' : '+((BESOINS_ETATS[st.e]||{}).l||'')+(st.info?' ('+st.info+')':'')+(c?' — '+c:''); }).join(' / '), r.nbOfsFinis, r.nbOfs].map(c).join(';')+'\n';
   });
   const blob=new Blob(['\uFEFF'+csv],{type:'text/csv;charset=utf-8'});
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);
@@ -12270,11 +12283,79 @@ function openTailleMenu(kind, id, e){
 // ═══ FICHIERS DE TAILLE (.bvx) LUS SUR LE SERVEUR ════════════════════════════
 // Arborescence : 1- A FAIRE_HUNDEGGER / <CHANTIER> / Ph<NN> - <NOM PHASE> / <CHANTIER>_PH<NN>_<…>.bvx
 // Stockage : phase.fichiers_taille = JSON [{n: nom, d: date de modif ISO, s: taille en octets, c: chemin relatif}]
+// ═══ STATUT D'USINAGE DES FICHIERS DE TAILLE (plan de charge usinage) ══════════
+// Source (P = fichier, K = sortie usinage prévue) → planifié ; Sauvegarde (H = fichier, Q = date) → usiné
+function cleFichier(n){ return String(n||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/\.bvx\s*$/,'').replace(/[^a-z0-9]+/g,''); }
+async function chargerPlanUsinage(force){
+  const r = state._pcu;
+  if(!force && r && (r.charge || Date.now()-r.t < 300000)) return r;
+  const pcu = state._pcu = {t:Date.now(), charge:true, source:new Map(), sauv:new Map(), erreur:''};
+  try{
+    const x = await fetch(APPS_SCRIPT_URL,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({action:'getFichiersUsinage'})}).then(r=>r.json());
+    if(!x.ok) throw new Error(x.error||'réponse invalide');
+    const garder = (m,[n,d]) => { const k=cleFichier(n); if(k && (!m.has(k) || (d && d>m.get(k)))) m.set(k, d||''); };
+    (x.source||[]).forEach(l=>garder(pcu.source,l));
+    (x.sauvegarde||[]).forEach(l=>garder(pcu.sauv,l));
+  }catch(e){ pcu.erreur = /Action inconnue|inconnue/i.test(e.message) ? 'Code.gs pas à jour (getFichiersUsinage)' : e.message; }
+  pcu.charge = false; pcu.t = Date.now();
+  return pcu;
+}
+function _rendreSiActif(){
+  if(document.getElementById('screen-planning-global')?.classList.contains('active')) renderPlanningGlobal();
+  if(document.getElementById('screen-fichiers-taille')?.classList.contains('active')) renderFichiersTaille();
+}
+function _pcuDemander(){ if(!state._pcu) chargerPlanUsinage().then(_rendreSiActif); }
+// {e:'usine'|'planifie'|'non_planifie'|'inconnu', d}
+function statutUsinageFichier(f){
+  const pcu = state._pcu; if(!pcu || pcu.charge || pcu.erreur) return {e:'inconnu', d:''};
+  const k = cleFichier(f.n);
+  if(pcu.sauv.has(k)) return {e:'usine', d:pcu.sauv.get(k)};
+  if(pcu.source.has(k)) return {e:'planifie', d:pcu.source.get(k)};
+  return {e:'non_planifie', d:''};
+}
+function statutUsinageFichiers(fs){
+  const r = {n:fs.length, us:0, pl:0, np:0, inconnu:0, finPrevue:'', finReelle:''};
+  fs.forEach(f=>{ const st = statutUsinageFichier(f);
+    if(st.e==='usine'){ r.us++; if(st.d>r.finReelle) r.finReelle=st.d; }
+    else if(st.e==='planifie'){ r.pl++; if(st.d>r.finPrevue) r.finPrevue=st.d; }
+    else if(st.e==='non_planifie') r.np++; else r.inconnu++; });
+  return r;
+}
+const _USI_STYLE = {
+  usine:'background:var(--green-bg);color:var(--green);border:1px solid var(--green-border)',
+  planifie:'background:var(--blue-bg,#EEF4FB);color:var(--blue);border:1px solid var(--border)',
+  non_planifie:'background:var(--orange-bg);color:var(--orange);border:1px solid var(--orange-border)',
+  retard:'background:var(--red-bg);color:var(--red);border:1px solid var(--red-border)',
+  vide:'color:var(--text3);border:1px dashed var(--border2)'
+};
+function _usiBadge(style, txt, tip){ return `<span title="${esc(tip||'')}" style="display:inline-block;font-size:10px;font-weight:700;border-radius:5px;padding:1px 6px;white-space:nowrap;${_USI_STYLE[style]}">${txt}</span>`; }
+function badgeUsinageFichier(f){
+  const st = statutUsinageFichier(f);
+  if(st.e==='usine') return _usiBadge('usine','✓ Usiné'+(st.d?' '+fmtDate(st.d):''),'Dans l\'onglet Sauvegarde du plan de charge usinage');
+  if(st.e==='planifie'){ const ret = st.d && st.d < _dateLocaleISO(new Date()); return _usiBadge(ret?'retard':'planifie',(ret?'⚠ ':'📅 ')+'Sortie '+(st.d?fmtDate(st.d):'non datée'),'Dans l\'onglet Source du plan de charge usinage (date de sortie d\'usinage prévue)'); }
+  if(st.e==='non_planifie') return _usiBadge('non_planifie','Non planifié','Absent du plan de charge usinage (Source et Sauvegarde)');
+  return '';
+}
+// Résumé pour une tranche / phase. dateLimite = date de début de prod (l'usinage doit être fini avant)
+function badgeUsinageResume(fs, dateLimite){
+  if(!fs.length) return _usiBadge('vide','pas de fichier','Aucun fichier de taille lu pour cette tranche (onglet 📂 Fichiers de taille)');
+  const pcu = state._pcu;
+  if(!pcu || pcu.charge) return '<span style="font-size:10px;color:var(--text3)">⟳</span>';
+  if(pcu.erreur) return `<span style="font-size:10px;color:var(--orange)" title="${esc(pcu.erreur)}">⚠ plan de charge illisible</span>`;
+  const r = statutUsinageFichiers(fs), detail = `${r.us}/${r.n} usiné(s)`;
+  const tip = `${r.n} fichier(s) : ${r.us} usiné(s), ${r.pl} planifié(s), ${r.np} non planifié(s)`;
+  if(r.us===r.n) return _usiBadge('usine','✓ Usiné'+(r.finReelle?' '+fmtDate(r.finReelle):''),tip);
+  const tard = r.finPrevue && ((dateLimite && r.finPrevue > dateLimite) || r.finPrevue < _dateLocaleISO(new Date()));
+  const sous = `<div style="font-size:9px;color:var(--text3);margin-top:2px">${detail}</div>`;
+  if(r.np) return _usiBadge('non_planifie',`⚠ ${r.np} non planifié(s)`,tip)+sous;
+  return _usiBadge(tard?'retard':'planifie',(tard?'⚠ ':'📅 ')+'fin '+(r.finPrevue?fmtDate(r.finPrevue):'?'), tip+(tard?(dateLimite && r.finPrevue>dateLimite?' — fin d\'usinage après le début de prod':' — date de sortie dépassée'):''))+sous;
+}
 // Vue « Fichiers de taille » : nomenclature Chantier → Tranche → Phase → fichiers .bvx
 function revoirRapportFichiersTaille(){ try{ const r = JSON.parse(localStorage.getItem('erp_ft_dernier_rapport')||'null'); if(r) _ftRapport(r); }catch(e){} }
 function basculerFT(id){ state._ftFerme = state._ftFerme || {}; state._ftFerme[id] = !state._ftFerme[id]; renderFichiersTaille(); }
 function renderFichiersTaille(){
   const el = document.getElementById('ft-content'); if(!el) return;
+  _pcuDemander();
   const kd = v => String(v||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'');
   const q = kd(document.getElementById('ft-search')?.value).trim();
   const fCh = document.getElementById('ft-filtre-chantier')?.value || '';
@@ -12320,12 +12401,14 @@ function renderFichiersTaille(){
               <span style="min-width:60px;font-weight:700;color:var(--blue);font-family:'DM Mono',monospace;font-size:12px">${esc(p.num||'')}</span>
               <span style="flex:1;font-size:12px">${esc(p.nom||'')}</span>
               ${tailleBadgeHtml(tailleEtatPhase(p,tr))}
+              ${fs.length?badgeUsinageResume(fs).replace('<div style="font-size:9px','<span style="font-size:9px;margin-left:4px').replace(/<\/div>$/,'</span>'):''}
               <span style="font-size:11px;min-width:80px;text-align:right;color:${fs.length?'var(--text2)':'var(--orange)'}">${fs.length ? fs.length+' fichier(s)' : 'aucun fichier'}</span>
             </div>
             ${fs.length ? `<table style="width:calc(100% - 70px);margin:4px 0 2px 70px;border-collapse:collapse;font-size:11px">
               ${fs.map(f=>`<tr style="border-top:1px dashed var(--border)">
                 <td style="padding:3px 6px;font-family:'DM Mono',monospace" title="${esc(f.c||'')}">📄 ${esc(f.n)}</td>
-                <td style="padding:3px 6px;color:var(--text3);white-space:nowrap;width:130px">${esc(fmt(f.d))}</td>
+                <td style="padding:3px 6px;white-space:nowrap;width:130px">${badgeUsinageFichier(f)}</td>
+                <td style="padding:3px 6px;color:var(--text3);white-space:nowrap;width:130px" title="Date de modification du fichier">${esc(fmt(f.d))}</td>
                 <td style="padding:3px 6px;color:var(--text3);white-space:nowrap;width:60px;text-align:right">${Math.max(1,Math.round((f.s||0)/1024))} Ko</td>
               </tr>`).join('')}</table>` : ''}
           </div>`).join('') : ''}
@@ -12344,6 +12427,7 @@ function renderFichiersTaille(){
       <span><b>${nbFichiers}</b> fichier(s) .bvx</span>
       <span style="flex:1"></span>
       ${rapport ? `<span style="color:var(--text3)">Dernière lecture sur ce poste : ${esc(fmt(rapport.t))} — ${rapport.total} fichier(s) lu(s)${rapport.nonRattaches.length?`, <a href="#" onclick="revoirRapportFichiersTaille();return false" style="color:var(--orange);font-weight:700">${rapport.nonRattaches.length} non rattaché(s)</a>`:''}</span>` : '<span style="color:var(--text3)">Aucune lecture faite sur ce poste : cliquez sur « 📂 Lire les fichiers de taille »</span>'}
+      <a href="#" onclick="chargerPlanUsinage(true).then(_rendreSiActif);return false" style="color:var(--blue)" title="Relire les onglets Source et Sauvegarde du plan de charge usinage">↻ plan de charge</a>
       <a href="#" onclick="state._ftFerme={};renderFichiersTaille();return false" style="color:var(--blue)">tout déplier</a>
       <a href="#" onclick="state._ftFerme=Object.fromEntries(state.tranches.map(t=>[t.id,true]));renderFichiersTaille();return false" style="color:var(--blue)">tout replier</a>
     </div>
