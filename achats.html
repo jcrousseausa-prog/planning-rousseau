@@ -279,6 +279,12 @@ table.bl-lignes td.r{text-align:right}
 .cf-table thead th:hover{color:var(--text)}
 .cf-table td{white-space:nowrap;font-size:12px;padding:6px 10px}
 .cf-table td.txt{white-space:normal;min-width:200px;max-width:340px}
+.cf-grp td{background:#F4F7FB;font-weight:600}
+.cf-sous td{background:#FCFCFD;font-size:11.5px;color:var(--text2)}
+.cf-sous td:nth-child(2){padding-left:26px}
+.cf-tog{border:1px solid var(--border);background:#fff;border-radius:5px;width:20px;height:20px;line-height:16px;padding:0;margin-right:6px;cursor:pointer;font-size:11px;color:var(--blue);vertical-align:middle}
+.cf-nb{display:inline-block;margin-left:6px;font-size:10px;font-weight:700;color:var(--text3);background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:0 6px}
+.pv-sous td{background:#FCFCFD;font-size:11.5px;color:var(--text2);padding-top:3px;padding-bottom:3px}
 .cf-table td.zone{max-width:70px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cf-btn-recep{background:var(--blue);color:#fff;border:none;border-radius:5px;width:22px;height:20px;padding:0;font-size:13px;line-height:20px;cursor:pointer;margin-right:5px;vertical-align:middle}
 .cf-btn-recep:hover{background:#123a66}
@@ -376,6 +382,11 @@ body.ro .toolbar .btn-primary,body.ro .btn-red,body.ro button[onclick^="openEdit
     <select class="btn" id="cf-fil-statut" onchange="cfPage=1;renderCdesFournisseur()"><option value="">Tous statuts</option></select>
     <select class="btn" id="cf-fil-chantier" onchange="cfPage=1;renderCdesFournisseur()"><option value="">Tous chantiers</option></select>
     <select class="btn" id="cf-fil-fourn" onchange="cfPage=1;renderCdesFournisseur()"><option value="">Tous fournisseurs</option></select>
+    <span style="display:inline-flex;border:1px solid var(--border);border-radius:8px;overflow:hidden">
+      <button class="btn" id="cfv-cde" style="border:none;border-radius:0" onclick="cfVue('cde')" title="Une ligne par commande, à dérouler">▤ Par commande</button>
+      <button class="btn" id="cfv-ligne" style="border:none;border-radius:0" onclick="cfVue('ligne')" title="Toutes les lignes du tableau ACHATS">☰ Par ligne</button>
+    </span>
+    <button class="btn" id="cf-tout-deplier" onclick="cfToutDeplier()">Tout déplier</button>
     <button class="btn" onclick="loadCdesFournisseur(true)">↻ Actualiser</button>
   </div>
   <div class="metrics" id="cf-metrics" style="margin-bottom:12px"></div>
@@ -616,6 +627,7 @@ body.ro .toolbar .btn-primary,body.ro .btn-red,body.ro button[onclick^="openEdit
       <option value="15j">15 prochains jours</option>
       <option value="mois">Ce mois-ci</option>
       <option value="avenir">Toutes les livraisons à venir</option>
+      <option value="toutes">Toutes les lignes (passées et à venir)</option>
       <option value="retard">⚠ En retard (date passée, non réceptionnée)</option>
       <option value="passees">30 derniers jours</option>
       <option value="personnalise">Période personnalisée…</option>
@@ -1617,6 +1629,54 @@ function cfRemplirFiltre(id, colonne, libelleTous, groupes) {
   if (vals.includes(sel) || gr.some(g=>g.v===sel)) el.value = sel;
   el.style.display = colonne ? '' : 'none';
 }
+// ═══ REGROUPEMENT PAR COMMANDE (Commandes fournisseur + Prévisionnel) ═══
+function cfVueMode() { try { return localStorage.getItem('ach_cf_vue') || 'cde'; } catch(e) { return 'cde'; } }
+function cfVue(v) { try { localStorage.setItem('ach_cf_vue', v); } catch(e) {} cfPage = 1; renderCdesFournisseur(); }
+const _cfOuvert = new Set();
+function cfBasculer(k) { _cfOuvert.has(k) ? _cfOuvert.delete(k) : _cfOuvert.add(k); renderCdesFournisseur(); }
+function cfToutDeplier() {
+  const tout = !(window._cfGroupesAffiches||[]).every(k=>_cfOuvert.has(k));
+  (window._cfGroupesAffiches||[]).forEach(k=> tout ? _cfOuvert.add(k) : _cfOuvert.delete(k));
+  renderCdesFournisseur();
+}
+// N° de commande commun à toutes les lignes (BC-26-01360-001 → BC-26-01360)
+function cfCleCde(v) { const n = normNumBC(v); return n.replace(/^(BC-\d{2}-\d+)-\d{1,3}$/, '$1'); }
+// Statut d'une commande d'après ses lignes : identique partout → ce statut ; reçue en partie → PARTIEL
+function statutCommandeLignes(statuts) {
+  const v = statuts.map(x=>String(x||'').trim()).filter(Boolean), n = v.map(cfNorm);
+  if (!v.length) return '';
+  if (n.every(x=>x===n[0])) return v[0];
+  const actives = v.filter((x,i)=>!/annul/.test(n[i])), na = actives.map(cfNorm);
+  if (actives.length && na.every(x=>/receptionn|recu|livre|solde/.test(x))) return actives[0];
+  if (na.some(x=>/receptionn|recu|livre|solde|partiel/.test(x))) return 'PARTIEL';
+  return actives[0] || v[0];
+}
+function cfGrouper(rows) {
+  const cId = state.cf.colonnes[0], map = new Map(), out = [];
+  rows.forEach((l,i)=>{
+    const k = cfCleCde(l[cId]) || ('__seule_'+i);
+    let g = map.get(k);
+    if (!g) { g = {cle:k, num: k.startsWith('__') ? '' : k, lignes:[]}; map.set(k, g); out.push(g); }
+    g.lignes.push(l);
+  });
+  return out;
+}
+function cfCelluleGroupe(col, g, cId) {
+  const vals = g.lignes.map(l=>l[col]);
+  const n = cfNorm(col);
+  const ouvert = _cfOuvert.has(g.cle);
+  if (col===cId) return `<td style="white-space:nowrap"><button class="cf-tog" onclick="event.stopPropagation();cfBasculer('${esc(g.cle)}')" title="${ouvert?'Replier':'Afficher les lignes'}">${ouvert?'▾':'▸'}</button>${esc(g.num)}<span class="cf-nb">${g.lignes.length} lignes</span></td>`;
+  if (n==='statut') return cfCellule(col, statutCommandeLignes(vals));
+  if (vals.every(v=>typeof v==='number') && /€|euro|devis|facture|montant/.test(n)) return cfCellule(col, vals.reduce((a,b)=>a+b,0));
+  const nv = vals.filter(v=>v!==''&&v!==null&&v!==undefined);
+  if (!nv.length) return '<td></td>';
+  const distincts = [...new Set(nv.map(v=>String(v)))];
+  if (distincts.length===1) return cfCellule(col, nv[0]);
+  if (/designation/.test(n)) return `<td class="txt" style="color:var(--text2)">${esc(String(nv[0]))} <span style="color:var(--text3);font-weight:400">… +${nv.length-1}</span></td>`;
+  if (nv.every(cfEstDate)) { const t = nv.slice().sort(); return `<td title="Du ${fmtDate(t[0])} au ${fmtDate(t[t.length-1])}">${fmtDate(t[0])} <span style="color:var(--text3);font-weight:400">→ ${fmtDate(t[t.length-1])}</span></td>`; }
+  if (/qte|quantite|stock|unitaire|nombre/.test(n)) return '<td></td>';
+  return `<td style="color:var(--text3);font-weight:400" title="${esc(distincts.join(' · '))}">(${distincts.length} valeurs)</td>`;
+}
 function trierCdesFournisseurPar(col) {
   if (cfTri.col===col) cfTri.sens *= -1; else { cfTri.col = col; cfTri.sens = 1; }
   cfPage = 1; renderCdesFournisseur();
@@ -1664,9 +1724,32 @@ function renderCdesFournisseur() {
   // En-têtes triables
   thead.innerHTML = '<tr><th title="⤓ = faire la réception de cette commande · n° BR = ouvrir le bon de réception">Réc.</th>' + cf.colonnes.map(c=>`<th data-col="${esc(c)}">${esc(c)}<span class="tri-icone${cfTri.col===c?' actif':''}">${cfTri.col===c?(cfTri.sens===1?'▲':'▼'):'⇅'}</span></th>`).join('') + '</tr>';
   thead.querySelectorAll('th').forEach(th=>th.addEventListener('click',()=>trierCdesFournisseurPar(th.dataset.col)));
+  const parCde = cfVueMode()==='cde';
+  ['cde','ligne'].forEach(x=>{ const b=document.getElementById('cfv-'+x); if (b) { b.style.background = (x==='cde')===parCde ? 'var(--blue)' : ''; b.style.color = (x==='cde')===parCde ? '#fff' : ''; } });
+  const btnTout = document.getElementById('cf-tout-deplier'); if (btnTout) btnTout.style.display = parCde ? '' : 'none';
+  const cId = cf.colonnes[0], cSt = cfCol('statut');
+  const ligneHtml = (l, cls) => `<tr${cls?` class="${cls}"`:''}>`+(cls?'<td></td>':cfCelluleBR(l[cId], l[cSt]))+cf.colonnes.map(c=>cfCellule(c,l[c])).join('')+'</tr>';
+  if (parCde) {
+    const groupes = cfGrouper(rows);
+    const visibles = groupes.slice(0, cfPage*CF_PAR_PAGE);
+    window._cfGroupesAffiches = visibles.filter(g=>g.lignes.length>1).map(g=>g.cle);
+    const metr = document.getElementById('cf-metrics');
+    if (metr) metr.insertAdjacentHTML('afterbegin', `<div class="metric"><div class="metric-k">Commandes affichées</div><div class="metric-v">${groupes.length}</div></div>`);
+    tbody.innerHTML = visibles.length
+      ? visibles.map(g=>{
+          if (g.lignes.length===1) return ligneHtml(g.lignes[0], '');
+          const st = statutCommandeLignes(g.lignes.map(l=>l[cSt]));
+          return `<tr class="cf-grp" style="cursor:pointer" onclick="cfBasculer('${esc(g.cle)}')">`+cfCelluleBR(g.num, st).replace('<td', '<td onclick="event.stopPropagation()"')+cf.colonnes.map(c=>cfCelluleGroupe(c,g,cId)).join('')+'</tr>'
+            + (_cfOuvert.has(g.cle) ? g.lignes.map(l=>ligneHtml(l,'cf-sous')).join('') : '');
+        }).join('')
+      : `<tr><td colspan="${Math.max(cf.colonnes.length+1,1)}" style="padding:2rem;text-align:center;color:var(--text3)">Aucune commande ne correspond.</td></tr>`;
+    document.getElementById('cf-more').innerHTML = groupes.length>visibles.length
+      ? `<button class="btn" onclick="cfAfficherPlus()">Afficher plus (${groupes.length-visibles.length} commandes restantes)</button>` : '';
+    return;
+  }
   const visibles = rows.slice(0, cfPage*CF_PAR_PAGE);
   tbody.innerHTML = visibles.length
-    ? visibles.map(l=>'<tr>'+cfCelluleBR(l[cf.colonnes[0]], l[cfCol('statut')])+cf.colonnes.map(c=>cfCellule(c,l[c])).join('')+'</tr>').join('')
+    ? visibles.map(l=>ligneHtml(l,'')).join('')
     : `<tr><td colspan="${Math.max(cf.colonnes.length+1,1)}" style="padding:2rem;text-align:center;color:var(--text3)">Aucune commande ne correspond.</td></tr>`;
   document.getElementById('cf-more').innerHTML = rows.length>visibles.length
     ? `<button class="btn" onclick="cfAfficherPlus()">Afficher plus (${rows.length-visibles.length} lignes restantes)</button>` : '';
@@ -3205,6 +3288,7 @@ function calculerPeriode_(preset) {
   }
   if (preset==='15j') { const f = new Date(auj); f.setDate(f.getDate()+14); return [iso(auj), iso(f)]; }
   if (preset==='avenir') return [iso(auj), ''];
+  if (preset==='toutes') return ['', ''];
   if (preset==='passees') { const d = new Date(auj); d.setDate(d.getDate()-30); const h = new Date(auj); h.setDate(h.getDate()-1); return [iso(d), iso(h)]; }
   if (preset==='retard') {
     const hier = new Date(auj); hier.setDate(hier.getDate()-1);
@@ -3238,6 +3322,44 @@ async function loadPlanningLivraison(manuel) {
   renderPrevisionnel();
   if (manuel && !state.planningLiv.erreur) toast('Planning Livraison : ' + state.planningLiv.lignes.length + ' ligne(s)');
 }
+const _pvOuvert = new Set();
+function pvBasculer(k) { _pvOuvert.has(k) ? _pvOuvert.delete(k) : _pvOuvert.add(k); renderPrevisionnel(); }
+// Livraison du Planning Livraison SANS bon de commande : on la note reçue dans le fichier (colonne E), elle sort de la liste
+function recevoirPlanningLivraison(ligne) {
+  const l = ((state.planningLiv||{}).lignes||[]).find(x=>Number(x.ligne)===ligne); if (!l) return;
+  document.getElementById('modal-pl-recu')?.remove();
+  const nom = (_user && (_user.nom || _user.login)) || '';
+  const m = document.createElement('div');
+  m.id = 'modal-pl-recu'; m.className = 'modal-bg show';
+  m.innerHTML = `<div class="modal" style="max-width:460px">
+    <div class="modal-header"><h3 style="margin:0">✓ Livraison reçue</h3></div>
+    <div style="font-size:12px;color:var(--text2);margin:6px 0 12px;line-height:1.5"><b>${esc(l.fournisseur||'')}</b> · ${esc(l.chantier||'')} · prévue le ${l.date?fmtDate(l.date):'—'}<br><span style="color:var(--text3)">${esc(l.commentaires||'')}</span></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+      <div><label class="form-label">Date de réception</label><input type="date" id="plr-date" class="btn" style="width:100%" value="${isoLocal(new Date())}"/></div>
+      <div><label class="form-label">Reçu / contrôlé par</label><input type="text" id="plr-nom" class="btn" style="width:100%" value="${esc(nom)}"/></div>
+    </div>
+    <div style="margin-top:10px"><label class="form-label">Remarque (n° BL fournisseur, manquant, réserve…)</label><input type="text" id="plr-rem" class="btn" style="width:100%" placeholder="facultatif"/></div>
+    <div style="font-size:11px;color:var(--text3);margin-top:10px">Le texte est écrit dans la colonne E (contrôle) du Planning Livraison : la livraison passe « Réceptionné » pour tout le monde.</div>
+    <div class="modal-footer" style="margin-top:14px"><button class="btn" onclick="document.getElementById('modal-pl-recu').remove()">Annuler</button><button class="btn btn-primary" id="plr-ok">Valider la réception</button></div>
+  </div>`;
+  document.body.appendChild(m);
+  document.getElementById('plr-ok').onclick = async () => {
+    const d = document.getElementById('plr-date').value, n = document.getElementById('plr-nom').value.trim(), rem = document.getElementById('plr-rem').value.trim();
+    if (!d) { alert('Indiquez la date de réception.'); return; }
+    if (!n) { alert('Indiquez qui a reçu la livraison.'); return; }
+    const texte = 'Reçu le ' + fmtDate(d) + ' – ' + n + (rem ? ' – ' + rem : '') + ' (ERP)';
+    const btn = document.getElementById('plr-ok'); btn.disabled = true; btn.textContent = 'Enregistrement…';
+    try {
+      const r = await fetch(APPS_SCRIPT_URL,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({action:'setReceptionPlanningLivraison', ligne:l.ligne, date:l.date||'', fournisseur:l.fournisseur||'', texte})}).then(x=>x.json());
+      if (!r.ok) throw new Error(r.error || 'refusé');
+      l.recu = true; l.controle = texte;
+      m.remove(); renderPrevisionnel(); toast('✅ Livraison ' + (l.fournisseur||'') + ' notée reçue');
+    } catch(e) {
+      btn.disabled = false; btn.textContent = 'Valider la réception';
+      alert('Réception NON enregistrée : ' + (e.message||e) + (/inconnue/i.test(e.message||'') ? '\n(Code.gs à republier en nouvelle version)' : ''));
+    }
+  };
+}
 function renderPrevisionnel() {
   const elPeriode = document.getElementById('prev-periode');
   const tbody = document.getElementById('prev-tbody');
@@ -3261,7 +3383,7 @@ function renderPrevisionnel() {
       const d = String(r[cDispo]||'');
       const st = cSt ? String(r[cSt]||'') : '';
       if (/annul/.test(cfNorm(st))) return;                 // commande annulée : plus attendue
-      toutes.push({source:'achats', date: /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : '', chantier: String(r[cCh]||''), fournisseur: String(r[cFo]||''),
+      toutes.push({source:'achats', cle: cfCleCde(r[cId]), date: /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : '', chantier: String(r[cCh]||''), fournisseur: String(r[cFo]||''),
         commentaires: String(r[cCom]||''), num: String(r[cId]||''), statut: st, designation: cDes ? String(r[cDes]||'') : '',
         recu: /receptionn|recu|livre|solde/.test(cfNorm(st))});
     });
@@ -3272,9 +3394,9 @@ function renderPrevisionnel() {
   const debutSuiviPlanning = P.lignes.filter(l=>l.recu && l.date).map(l=>l.date).sort()[0] || '';
   const suivie = l => l.source!=='planning' || (debutSuiviPlanning && l.date >= debutSuiviPlanning);
   const enRetard = l => l.date && l.date < auj && !l.recu && suivie(l);
-  const nbRetard = toutes.filter(enRetard).length;
-  const lignes = toutes.filter(l=>{
-    if (!l.date) return false;
+  const nbRetard = new Set(toutes.filter(enRetard).map(l=>l.source==='achats' && l.cle ? 'a|'+l.cle+'|'+l.date : 'p|'+l.ligne+'|'+l.date)).size;
+  const lignesFiltrees = toutes.filter(l=>{
+    if (!l.date && preset!=='toutes') return false;
     if (preset==='retard') { if (!enRetard(l)) return false; }
     else {
       if (debut && l.date < debut) return false;
@@ -3283,7 +3405,23 @@ function renderPrevisionnel() {
     }
     if (q && !cfNorm([l.chantier,l.fournisseur,l.commentaires,l.num,l.designation].join(' ')).includes(q)) return false;
     return true;
-  }).sort((a,b)=>a.date.localeCompare(b.date) || String(a.chantier).localeCompare(String(b.chantier)));
+  });
+  // Lignes ACHATS regroupées par commande et par date : une ligne par livraison, à dérouler
+  const parCle = new Map(), lignes = [];
+  lignesFiltrees.forEach(l=>{
+    if (l.source!=='achats' || !l.cle) { lignes.push(l); return; }
+    const k = l.cle+'|'+l.date;
+    let g = parCle.get(k);
+    if (!g) { g = Object.assign({}, l, {groupe:true, cleGrp:k, sous:[]}); parCle.set(k, g); lignes.push(g); }
+    g.sous.push(l);
+  });
+  lignes.forEach(g=>{ if (!g.groupe) return;
+    g.recu = g.sous.every(x=>x.recu); g.statut = statutCommandeLignes(g.sous.map(x=>x.statut));
+    g.chantier = [...new Set(g.sous.map(x=>x.chantier).filter(Boolean))].join(', ');
+    g.commentaires = [...new Set(g.sous.map(x=>x.commentaires).filter(Boolean))].join('\n');
+    g.enRetard = g.sous.some(enRetard); });
+  const estEnRetard = l => l.groupe ? l.enRetard : enRetard(l);
+  lignes.sort((a,b)=>(a.date||'9999').localeCompare(b.date||'9999') || String(a.chantier).localeCompare(String(b.chantier)));
   const majEl = document.getElementById('prev-maj');
   if (majEl) majEl.textContent = P.erreur ? '' : (P.maj ? 'lu le ' + P.maj.replace(/^(\d{4})-(\d{2})-(\d{2})/, '$3/$2/$1') : '');
   const nbJours = new Set(lignes.map(l=>l.date)).size;
@@ -3302,18 +3440,23 @@ function renderPrevisionnel() {
   const joursFR = ['dim.','lun.','mar.','mer.','jeu.','ven.','sam.'];
   let precedente = '';
   tbody.innerHTML = bandeau + lignes.map(l=>{
-    const d = new Date(l.date+'T12:00:00');
+    const d = new Date((l.date||'2000-01-01')+'T12:00:00');
     const nouveauJour = l.date !== precedente; precedente = l.date;
+    const ouvert = l.groupe && _pvOuvert.has(l.cleGrp);
     const style = l.date===auj ? 'background:#FFF8D6;' : '';
     return `<tr style="${style}${nouveauJour?'border-top:2px solid var(--border);':''}">
-      <td style="font-weight:600;white-space:nowrap">${nouveauJour ? joursFR[d.getDay()] + ' ' + fmtDate(l.date) : ''}${enRetard(l) ? `<div style="font-size:10px;font-weight:600;color:var(--red)">⚠ ${Math.round((new Date(auj+'T12:00:00')-d)/86400000)} j de retard</div>` : ''}</td>
+      <td style="font-weight:600;white-space:nowrap">${nouveauJour ? (l.date ? joursFR[d.getDay()] + ' ' + fmtDate(l.date) : '<span style="color:var(--text3)">sans date</span>') : ''}${estEnRetard(l) ? `<div style="font-size:10px;font-weight:600;color:var(--red)">⚠ ${Math.round((new Date(auj+'T12:00:00')-d)/86400000)} j de retard</div>` : ''}</td>
       <td style="font-weight:500">${esc(l.chantier||'—')}</td>
       <td>${esc(l.fournisseur||'—')}</td>
-      <td style="white-space:pre-line">${esc(l.commentaires||'')}${l.source==='achats' && l.designation ? `<div style="font-size:11px;color:var(--text3)">${esc(l.designation)}</div>` : ''}</td>
+      <td style="white-space:pre-line">${l.groupe && l.sous.length>1
+        ? `<button class="cf-tog" onclick="pvBasculer('${esc(l.cleGrp)}')" title="${ouvert?'Replier':'Afficher les lignes de la commande'}">${ouvert?'▾':'▸'}</button><b>${l.sous.length} lignes</b>${l.commentaires?' — '+esc(l.commentaires):''}<div style="font-size:11px;color:var(--text3)">${esc(l.sous.slice(0,2).map(x=>x.designation).filter(Boolean).join(' · '))}${l.sous.length>2?' …':''}</div>`
+        : `${esc(l.commentaires||'')}${l.source==='achats' && (l.designation || (l.sous&&l.sous[0].designation)) ? `<div style="font-size:11px;color:var(--text3)">${esc(l.designation || l.sous[0].designation)}</div>` : ''}`}</td>
       <td style="white-space:nowrap;font-size:11px">${l.source==='achats'
-        ? `<a href="#" onclick="voirLigneAchats('${esc(l.num).replace(/'/g,'')}');return false" title="Voir la commande dans le tableau ACHATS" style="color:var(--blue);font-weight:600;font-family:'DM Mono',monospace">${esc(l.num)}</a> ${cfBadgeStatut(l.statut)}`
-        : '<span style="color:var(--text3)">Planning Livraison</span>' + (l.recu ? ' <span class="badge badge-green" title="'+esc(l.controle||'')+'">Réceptionné</span>' : '')}</td>
-    </tr>`;
+        ? (l.groupe && !l.recu ? `<button class="cf-btn-recep rw" onclick="receptionnerCde('${esc(l.cle).replace(/'/g,'')}')" title="Réceptionner ${esc(l.cle)}">⤓</button>` : '') + `<a href="#" onclick="voirLigneAchats('${esc(l.groupe?l.cle:l.num).replace(/'/g,'')}');return false" title="Voir la commande dans le tableau ACHATS" style="color:var(--blue);font-weight:600;font-family:'DM Mono',monospace">${esc(l.num)}</a> ${cfBadgeStatut(l.statut)}`
+        : '<span style="color:var(--text3)">Planning Livraison</span>' + (l.recu ? ' <span class="badge badge-green" title="'+esc(l.controle||'')+'">Réceptionné</span>' : ` <button class="btn btn-sm rw" style="padding:1px 7px;font-size:11px" onclick="recevoirPlanningLivraison(${Number(l.ligne)||0})" title="Livraison sans bon de commande : la noter reçue (écrit dans la colonne E du Planning Livraison)">✓ Reçu</button>`)}</td>
+    </tr>` + (ouvert ? l.sous.map(x=>`<tr class="pv-sous"><td></td><td>${esc(x.chantier||'')}</td><td></td>
+      <td>${esc(x.designation||'')}${x.commentaires && x.commentaires!==l.commentaires?`<div style="font-size:10.5px;color:var(--text3)">${esc(x.commentaires)}</div>`:''}</td>
+      <td style="white-space:nowrap;font-size:11px">${cfBadgeStatut(x.statut)}${enRetard(x)?' <span style="color:var(--red);font-size:10px">⚠ retard</span>':''}</td></tr>`).join('') : '');
   }).join('');
 }
 function renderRecapCommandes() {
