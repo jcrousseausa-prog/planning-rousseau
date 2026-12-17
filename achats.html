@@ -3213,10 +3213,10 @@ function renderReceptions() {
       const nl = (r.lignes||[]).length;
       let h = `<tr id="recep-row-${r.id}" style="cursor:pointer" onclick="toggleReception('${r.id}')">
         <td><span class="chevron${r.open?' open':''}">▶</span></td>
-        <td class="num-cde">${esc(recepNumero(r))}</td>
+        <td class="num-cde">${esc(recepNumero(r))}${r.degrade?' <span class="badge badge-orange" title="Livraison du Planning Livraison sans bon de commande : rien n\'est entré en stock">mode dégradé</span>':''}</td>
         <td><span class="dp dp-blue">${fmtDate(r.blDate||r.date)}</span></td>
         <td style="font-weight:600">${esc(r.fournNom||'—')}</td>
-        <td style="color:var(--text2)" onclick="event.stopPropagation()">${r.cdeNum?`<a href="#" onclick="ouvrirCdeDepuisBR('${r.id}');return false" title="Ouvrir la commande dans l'onglet « Commandes fournisseur »" style="color:var(--blue);font-weight:600;font-family:'DM Mono',monospace">${esc(r.cdeNum)} ↗</a>`:'—'}</td>
+        <td style="color:var(--text2)" onclick="event.stopPropagation()">${r.degrade?'<span style="color:var(--text3);font-size:11px">Planning Livraison</span>':''}${r.cdeNum?`<a href="#" onclick="ouvrirCdeDepuisBR('${r.id}');return false" title="Ouvrir la commande dans l'onglet « Commandes fournisseur »" style="color:var(--blue);font-weight:600;font-family:'DM Mono',monospace">${esc(r.cdeNum)} ↗</a>`:'—'}</td>
         <td style="color:var(--text2)">${esc(r.blFourn||'—')}</td>
         <td style="color:var(--text3);font-size:11px;white-space:nowrap">${esc(r.creePar||'')}${r.creePar&&r.created_at?' · ':''}${r.created_at?esc(fmtHeureFR(r.created_at)):''}</td>
         <td style="text-align:right">${nl}</td>
@@ -3229,8 +3229,8 @@ function renderReceptions() {
           <thead><tr><th>Désignation</th><th style="text-align:right">Qté reçue</th><th>Emplacement(s)</th><th style="text-align:right">PU</th><th style="text-align:right">Montant</th></tr></thead>
           <tbody>${(r.lignes||[]).map(l=>`<tr>
             <td style="font-weight:500">${esc(l.desc)}</td>
-            <td class="r">${fmtQte(l.quantite)} ${esc(l.unite||'')}</td>
-            <td>${(l.repartition||[]).map(rp=>`<span class="emp">${esc(libelleEmplacement(rp.emplacementId))} (${fmtQte(rp.quantite)})</span>`).join(' ')}</td>
+            <td class="r">${l.horsStock?'—':fmtQte(l.quantite)+' '+esc(l.unite||'')}</td>
+            <td>${(l.repartition||[]).map(rp=>`<span class="emp">${esc(libelleEmplacement(rp.emplacementId))} (${fmtQte(rp.quantite)})</span>`).join(' ')}${l.emplacementId&&!(l.repartition||[]).length?`<span class="emp">${esc(libelleEmplacement(l.emplacementId))}</span>`:''}${r.degrade&&r.remarque?`<div style="font-size:11px;color:var(--text3)">${esc(r.remarque)}</div>`:''}</td>
             <td class="r">${fmtEuro(l.prixUnitaire)}</td>
             <td class="r" style="font-weight:600">${fmtEuro((Number(l.quantite)||0)*(Number(l.prixUnitaire)||0))}</td>
           </tr>`).join('')}</tbody>
@@ -3324,36 +3324,60 @@ async function loadPlanningLivraison(manuel) {
 }
 const _pvOuvert = new Set();
 function pvBasculer(k) { _pvOuvert.has(k) ? _pvOuvert.delete(k) : _pvOuvert.add(k); renderPrevisionnel(); }
-// Livraison du Planning Livraison SANS bon de commande : on la note reçue dans le fichier (colonne E), elle sort de la liste
+// Livraison du Planning Livraison SANS bon de commande (mode dégradé) :
+// crée un bon de réception « mode dégradé » (historique, impression) SANS entrée en stock ni création d'article,
+// et note la réception dans la colonne E du Planning Livraison pour que la livraison sorte de la liste.
+function brDeLigneplanning(l) {
+  return (state.receptions||[]).find(r=>r.degrade && r.planningRef && Number(r.planningRef.ligne)===Number(l.ligne)
+    && (r.planningRef.date||'')===(l.date||'') && cfNorm(r.planningRef.fournisseur)===cfNorm(l.fournisseur));
+}
 function recevoirPlanningLivraison(ligne) {
   const l = ((state.planningLiv||{}).lignes||[]).find(x=>Number(x.ligne)===ligne); if (!l) return;
   document.getElementById('modal-pl-recu')?.remove();
   const nom = (_user && (_user.nom || _user.login)) || '';
   const m = document.createElement('div');
   m.id = 'modal-pl-recu'; m.className = 'modal-bg show';
-  m.innerHTML = `<div class="modal" style="max-width:460px">
-    <div class="modal-header"><h3 style="margin:0">✓ Livraison reçue</h3></div>
-    <div style="font-size:12px;color:var(--text2);margin:6px 0 12px;line-height:1.5"><b>${esc(l.fournisseur||'')}</b> · ${esc(l.chantier||'')} · prévue le ${l.date?fmtDate(l.date):'—'}<br><span style="color:var(--text3)">${esc(l.commentaires||'')}</span></div>
+  m.innerHTML = `<div class="modal" style="max-width:520px">
+    <div class="modal-header"><h3 style="margin:0">✓ Livraison reçue <span class="badge badge-orange" style="font-size:10px;vertical-align:middle">mode dégradé</span></h3></div>
+    <div style="font-size:12px;color:var(--text2);margin:6px 0 12px;line-height:1.5"><b>${esc(l.fournisseur||'')}</b> · ${esc(l.chantier||'')} · prévue le ${l.date?fmtDate(l.date):'—'}<br><span style="color:var(--text3);white-space:pre-line">${esc(l.commentaires||'')}</span></div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
       <div><label class="form-label">Date de réception</label><input type="date" id="plr-date" class="btn" style="width:100%" value="${isoLocal(new Date())}"/></div>
       <div><label class="form-label">Reçu / contrôlé par</label><input type="text" id="plr-nom" class="btn" style="width:100%" value="${esc(nom)}"/></div>
+      <div style="grid-column:1/3"><label class="form-label">Emplacement de dépôt</label><div style="display:flex"><select id="plr-empl" style="width:100%">${optionsEmplacement('')}</select></div></div>
+      <div><label class="form-label">N° BL fournisseur</label><input type="text" id="plr-bl" class="btn" style="width:100%" placeholder="facultatif"/></div>
+      <div><label class="form-label">Remarque (manquant, réserve…)</label><input type="text" id="plr-rem" class="btn" style="width:100%" placeholder="facultatif"/></div>
     </div>
-    <div style="margin-top:10px"><label class="form-label">Remarque (n° BL fournisseur, manquant, réserve…)</label><input type="text" id="plr-rem" class="btn" style="width:100%" placeholder="facultatif"/></div>
-    <div style="font-size:11px;color:var(--text3);margin-top:10px">Le texte est écrit dans la colonne E (contrôle) du Planning Livraison : la livraison passe « Réceptionné » pour tout le monde.</div>
+    <div style="font-size:11px;color:var(--text3);margin-top:10px;line-height:1.5">Crée un <b>bon de réception « mode dégradé »</b> (onglet Bons de réception, imprimable) <b>sans entrée en stock ni création d'article</b>, et note la réception dans la colonne E du Planning Livraison : la livraison sort de la liste pour tout le monde.</div>
     <div class="modal-footer" style="margin-top:14px"><button class="btn" onclick="document.getElementById('modal-pl-recu').remove()">Annuler</button><button class="btn btn-primary" id="plr-ok">Valider la réception</button></div>
   </div>`;
   document.body.appendChild(m);
+  try { emplacementRecherchable(document.getElementById('plr-empl')); } catch(e) {}
   document.getElementById('plr-ok').onclick = async () => {
-    const d = document.getElementById('plr-date').value, n = document.getElementById('plr-nom').value.trim(), rem = document.getElementById('plr-rem').value.trim();
+    const d = document.getElementById('plr-date').value, n = document.getElementById('plr-nom').value.trim();
+    const empl = document.getElementById('plr-empl').value, bl = document.getElementById('plr-bl').value.trim(), rem = document.getElementById('plr-rem').value.trim();
     if (!d) { alert('Indiquez la date de réception.'); return; }
     if (!n) { alert('Indiquez qui a reçu la livraison.'); return; }
-    const texte = 'Reçu le ' + fmtDate(d) + ' – ' + n + (rem ? ' – ' + rem : '') + ' (ERP)';
+    if (!empl) { alert('Choisissez l\'emplacement où la livraison a été déposée.'); return; }
     const btn = document.getElementById('plr-ok'); btn.disabled = true; btn.textContent = 'Enregistrement…';
     try {
+      if (!state._chargeOk) { await loadData(); if (!state._chargeOk) throw new Error('les bons de réception n\'ont pas pu être lus sur le serveur'); }
+      const num = genNumeroBL();
+      const texte = 'Reçu le ' + fmtDate(d) + ' – ' + n + ' – ' + num + ' – ' + libelleEmplacement(empl) + (bl ? ' – ' + (/^bl/i.test(bl) ? bl : 'BL ' + bl) : '') + (rem ? ' – ' + rem : '') + ' (ERP)';
       const r = await fetch(APPS_SCRIPT_URL,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({action:'setReceptionPlanningLivraison', ligne:l.ligne, date:l.date||'', fournisseur:l.fournisseur||'', texte})}).then(x=>x.json());
       if (!r.ok) throw new Error(r.error || 'refusé');
+      const fo = (state.fournisseurs||[]).find(f=>cfNorm(f.nom)===cfNorm(l.fournisseur));
+      state.receptions.unshift({
+        id: uid(), degrade: true, cdeId: '', cdeNum: '', fournId: fo ? fo.id : '', fournNom: l.fournisseur || '',
+        blNumero: num, brNumero: num, blDate: d, date: d, blFourn: bl, remarque: rem,
+        creePar: (_user && (_user.nom || _user.login)) || '', controlePar: n, misEnStockPar: '',
+        planningRef: { ligne: l.ligne, date: l.date || '', fournisseur: l.fournisseur || '', chantier: l.chantier || '', commentaires: l.commentaires || '' },
+        lignes: [{ desc: (l.chantier ? l.chantier + ' — ' : '') + (l.commentaires || 'Livraison ' + (l.fournisseur||'')), quantite: 0, unite: '', prixUnitaire: 0, repartition: [], horsStock: true, emplacementId: empl }],
+        created_at: new Date().toISOString(), open: false,
+      });
+      saveData();
       l.recu = true; l.controle = texte;
-      m.remove(); renderPrevisionnel(); toast('✅ Livraison ' + (l.fournisseur||'') + ' notée reçue');
+      m.remove(); renderPrevisionnel(); try { renderReceptions(); } catch(e) {}
+      toast('✅ ' + num + ' créé (mode dégradé) — livraison ' + (l.fournisseur||'') + ' notée reçue');
     } catch(e) {
       btn.disabled = false; btn.textContent = 'Valider la réception';
       alert('Réception NON enregistrée : ' + (e.message||e) + (/inconnue/i.test(e.message||'') ? '\n(Code.gs à republier en nouvelle version)' : ''));
@@ -3453,7 +3477,7 @@ function renderPrevisionnel() {
         : `${esc(l.commentaires||'')}${l.source==='achats' && (l.designation || (l.sous&&l.sous[0].designation)) ? `<div style="font-size:11px;color:var(--text3)">${esc(l.designation || l.sous[0].designation)}</div>` : ''}`}</td>
       <td style="white-space:nowrap;font-size:11px">${l.source==='achats'
         ? (l.groupe && !l.recu ? `<button class="cf-btn-recep rw" onclick="receptionnerCde('${esc(l.cle).replace(/'/g,'')}')" title="Réceptionner ${esc(l.cle)}">⤓</button>` : '') + `<a href="#" onclick="voirLigneAchats('${esc(l.groupe?l.cle:l.num).replace(/'/g,'')}');return false" title="Voir la commande dans le tableau ACHATS" style="color:var(--blue);font-weight:600;font-family:'DM Mono',monospace">${esc(l.num)}</a> ${cfBadgeStatut(l.statut)}`
-        : '<span style="color:var(--text3)">Planning Livraison</span>' + (l.recu ? ' <span class="badge badge-green" title="'+esc(l.controle||'')+'">Réceptionné</span>' : ` <button class="btn btn-sm rw" style="padding:1px 7px;font-size:11px" onclick="recevoirPlanningLivraison(${Number(l.ligne)||0})" title="Livraison sans bon de commande : la noter reçue (écrit dans la colonne E du Planning Livraison)">✓ Reçu</button>`)}</td>
+        : '<span style="color:var(--text3)">Planning Livraison</span>' + (l.recu ? ' <span class="badge badge-green" title="'+esc(l.controle||'')+'">Réceptionné</span>' + ((b=>b?` <a href="#" onclick="ouvrirBR('${b.id}');return false" style="color:var(--blue);font-weight:600;font-family:'DM Mono',monospace">${esc(recepNumero(b))}</a>`:'')(brDeLigneplanning(l))) : ` <button class="btn btn-sm rw" style="padding:1px 7px;font-size:11px" onclick="recevoirPlanningLivraison(${Number(l.ligne)||0})" title="Livraison sans bon de commande : la noter reçue (écrit dans la colonne E du Planning Livraison)">✓ Reçu</button>`)}</td>
     </tr>` + (ouvert ? l.sous.map(x=>`<tr class="pv-sous"><td></td><td>${esc(x.chantier||'')}</td><td></td>
       <td>${esc(x.designation||'')}${x.commentaires && x.commentaires!==l.commentaires?`<div style="font-size:10.5px;color:var(--text3)">${esc(x.commentaires)}</div>`:''}</td>
       <td style="white-space:nowrap;font-size:11px">${cfBadgeStatut(x.statut)}${enRetard(x)?' <span style="color:var(--red);font-size:10px">⚠ retard</span>':''}</td></tr>`).join('') : '');
@@ -3554,14 +3578,14 @@ function buildPrintBL(r, fourn) {
     </div>
     <div class="bl-print-grid">
       <div class="bl-print-box"><strong>Fournisseur</strong>${esc(fourn?.nom||r.fournNom||'—')}${fourn?.adresse?`<br>${esc(fourn.adresse).replace(/\n/g,'<br>')}`:''}</div>
-      <div class="bl-print-box"><strong>Références</strong>Commande liée : <b>${esc(r.cdeNum||'—')}</b><br>N° BL fournisseur : <b>${esc(r.blFourn||'—')}</b></div>
+      <div class="bl-print-box"><strong>Références</strong>${r.degrade?`Réception en mode dégradé (sans bon de commande)<br>Planning Livraison : prévue le <b>${r.planningRef&&r.planningRef.date?fmtDate(r.planningRef.date):'—'}</b>${r.planningRef&&r.planningRef.chantier?' · '+esc(r.planningRef.chantier):''}`:`Commande liée : <b>${esc(r.cdeNum||'—')}</b>`}<br>N° BL fournisseur : <b>${esc(r.blFourn||'—')}</b>${r.remarque?`<br>Remarque : ${esc(r.remarque)}`:''}</div>
     </div>
     <table class="bl-lignes" style="margin-top:10px">
       <thead><tr><th>Désignation</th><th>Qté reçue</th><th>Emplacement(s)</th><th class="r">PU HT</th><th class="r">Montant HT</th></tr></thead>
       <tbody>${(r.lignes||[]).map(l=>`<tr>
         <td>${esc(l.desc)}</td>
-        <td>${fmtQte(l.quantite)} ${esc(l.unite||'')}</td>
-        <td>${(l.repartition||[]).map(rp=>esc(libelleEmplacement(rp.emplacementId))+' ('+fmtQte(rp.quantite)+')').join(', ')||'—'}</td>
+        <td>${l.horsStock?'—':fmtQte(l.quantite)+' '+esc(l.unite||'')}</td>
+        <td>${(l.repartition||[]).map(rp=>esc(libelleEmplacement(rp.emplacementId))+' ('+fmtQte(rp.quantite)+')').join(', ')||(l.emplacementId?esc(libelleEmplacement(l.emplacementId)):'—')}</td>
         <td class="r">${fmtEuro(l.prixUnitaire)}</td>
         <td class="r">${fmtEuro((Number(l.quantite)||0)*(Number(l.prixUnitaire)||0))}</td>
       </tr>`).join('')}</tbody>
@@ -3571,7 +3595,7 @@ function buildPrintBL(r, fourn) {
       <div class="bl-sig-box">Contrôlé par${r.controlePar?`<div style="font-size:12px;font-weight:400;margin-top:8px">${esc(r.controlePar)}</div>`:''}</div>
       <div class="bl-sig-box">Mis en stock par${r.misEnStockPar?`<div style="font-size:12px;font-weight:400;margin-top:8px">${esc(r.misEnStockPar)}</div>`:''}</div>
     </div>
-    <div style="font-size:10px;color:#555;margin-top:10px;border-top:1px solid #ccc;padding-top:6px">Bon de réception créé${r.creePar?' par <b>'+esc(r.creePar)+'</b>':''}${cree?' le <b>'+cree+'</b>':''}. Marchandise contrôlée et mise en stock aux emplacements indiqués.</div>
+    <div style="font-size:10px;color:#555;margin-top:10px;border-top:1px solid #ccc;padding-top:6px">Bon de réception créé${r.creePar?' par <b>'+esc(r.creePar)+'</b>':''}${cree?' le <b>'+cree+'</b>':''}. ${r.degrade?'Réception en mode dégradé (sans bon de commande) : marchandise déposée à l\'emplacement indiqué, non entrée en stock.':'Marchandise contrôlée et mise en stock aux emplacements indiqués.'}</div>
   </div>`;
 }
 // Impression d'un document seul : copié dans une zone dédiée, tout le reste de la page est masqué à l'impression
