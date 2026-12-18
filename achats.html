@@ -2587,6 +2587,19 @@ function uniteDepuisTexte(v) {
   if (typeof v === 'number') return '';
   return String(v||'').replace(/\s/g,'').replace(/^-?[\d.,]+/,'').trim();
 }
+// Personne ayant passé la commande : ERP (creePar / acheteur) sinon colonne ACHETEUR (ou DEMANDEUR / CRÉÉ PAR) du tableau ACHATS
+function createurCommande(cde) {
+  if (!cde) return '';
+  const interne = cde.miroir ? null : cde;
+  const v = interne && (interne.acheteur || interne.creePar || interne.cree_par || interne.demandeur);
+  if (v) return String(v).trim();
+  const cf = state.cf; if (!cf || !cf.lignes || !cf.lignes.length) return '';
+  const col = cfCol('acheteur','demandeur','cree_par','createur','emetteur','redacteur','commande_par','passee_par');
+  if (!col) return '';
+  const cId = cf.colonnes[0], num = String(cde.num||'').trim().toUpperCase();
+  const noms = [...new Set(cf.lignes.filter(l=>cfCleCde(l[cId])===num).map(l=>String(l[col]||'').trim()).filter(Boolean))];
+  return noms.join(', ');
+}
 function trouverCdeReception(texte) {
   const num = normNumBC(texte);
   if (!num) return null;
@@ -2704,7 +2717,9 @@ function onReceptionNumInput(valider) {
     if (_recCde && _recCde.num === cde.num) return;          // déjà affichée
     inp.value = cde.num;
     info.style.color = 'var(--green)';
-    info.textContent = '✓ ' + cde.num + (cde.fourn_nom?' · '+cde.fourn_nom:'') + (cde.chantier_nom?' · '+cde.chantier_nom:'') + ' — ' + (cde.lignes||[]).length + ' ligne(s)';
+    const auteur = createurCommande(cde);
+    info.innerHTML = esc('✓ ' + cde.num + (cde.fourn_nom?' · '+cde.fourn_nom:'') + (cde.chantier_nom?' · '+cde.chantier_nom:'') + ' — ' + (cde.lignes||[]).length + ' ligne(s)')
+      + (auteur ? ` <span style="color:var(--text2);margin-left:6px">· commande passée par <b>${esc(auteur)}</b></span>` : '');
     _recCde = cde; onReceptionCdeChange();
   } else {
     _recCde = null; onReceptionCdeChange();
@@ -3229,7 +3244,7 @@ function renderReceptions() {
           <thead><tr><th>Désignation</th><th style="text-align:right">Qté reçue</th><th>Emplacement(s)</th><th style="text-align:right">PU</th><th style="text-align:right">Montant</th></tr></thead>
           <tbody>${(r.lignes||[]).map(l=>`<tr>
             <td style="font-weight:500">${esc(l.desc)}</td>
-            <td class="r">${l.horsStock?'—':fmtQte(l.quantite)+' '+esc(l.unite||'')}</td>
+            <td class="r">${l.horsStock && !(Number(l.quantite)>0)?'—':fmtQte(l.quantite)+' '+esc(l.unite||'')}</td>
             <td>${(l.repartition||[]).map(rp=>`<span class="emp">${esc(libelleEmplacement(rp.emplacementId))} (${fmtQte(rp.quantite)})</span>`).join(' ')}${l.emplacementId&&!(l.repartition||[]).length?`<span class="emp">${esc(libelleEmplacement(l.emplacementId))}</span>`:''}${r.degrade&&r.remarque?`<div style="font-size:11px;color:var(--text3)">${esc(r.remarque)}</div>`:''}</td>
             <td class="r">${fmtEuro(l.prixUnitaire)}</td>
             <td class="r" style="font-weight:600">${fmtEuro((Number(l.quantite)||0)*(Number(l.prixUnitaire)||0))}</td>
@@ -3331,19 +3346,35 @@ function brDeLigneplanning(l) {
   return (state.receptions||[]).find(r=>r.degrade && r.planningRef && Number(r.planningRef.ligne)===Number(l.ligne)
     && (r.planningRef.date||'')===(l.date||'') && cfNorm(r.planningRef.fournisseur)===cfNorm(l.fournisseur));
 }
+function plrAjouterLigne(texte) {
+  const tb = document.getElementById('plr-lignes'); if (!tb) return;
+  texte = String(texte||'');
+  const m = texte.match(/^\s*(\d+(?:[.,]\d+)?)\s*(palettes?|colis|rouleaux?|rlx|barres?|pcs?|pi[eè]ces?|bottes?|paquets?|sacs?|u|m2|m²|m3|m³|ml|kg|t)?\b/i);
+  const tr = document.createElement('tr');
+  tr.innerHTML = `<td><input data-f="desc" value="${esc(texte)}" placeholder="Désignation" style="width:100%;padding:5px 7px;border:1px solid var(--border);border-radius:6px;font-size:12px"/></td>
+    <td><input data-f="qte" value="${m?esc(m[1]):''}" inputmode="decimal" style="width:100%;padding:5px 7px;border:1px solid var(--border);border-radius:6px;font-size:12px;text-align:right"/></td>
+    <td><input data-f="unite" value="${m&&m[2]?esc(m[2].toLowerCase()):''}" style="width:100%;padding:5px 7px;border:1px solid var(--border);border-radius:6px;font-size:12px"/></td>
+    <td><div style="display:flex"><select style="width:100%;font-size:12px">${optionsEmplacement('')}</select></div></td>
+    <td><button type="button" class="btn btn-sm" title="Retirer la ligne" onclick="this.closest('tr').remove()">✕</button></td>`;
+  tb.appendChild(tr);
+  try { emplacementRecherchable(tr.querySelector('select')); } catch(e) {}
+}
 function recevoirPlanningLivraison(ligne) {
   const l = ((state.planningLiv||{}).lignes||[]).find(x=>Number(x.ligne)===ligne); if (!l) return;
   document.getElementById('modal-pl-recu')?.remove();
   const nom = (_user && (_user.nom || _user.login)) || '';
   const m = document.createElement('div');
   m.id = 'modal-pl-recu'; m.className = 'modal-bg show';
-  m.innerHTML = `<div class="modal" style="max-width:520px">
+  m.innerHTML = `<div class="modal" style="max-width:860px;width:96vw">
     <div class="modal-header"><h3 style="margin:0">✓ Livraison reçue <span class="badge badge-orange" style="font-size:10px;vertical-align:middle">mode dégradé</span></h3></div>
     <div style="font-size:12px;color:var(--text2);margin:6px 0 12px;line-height:1.5"><b>${esc(l.fournisseur||'')}</b> · ${esc(l.chantier||'')} · prévue le ${l.date?fmtDate(l.date):'—'}<br><span style="color:var(--text3);white-space:pre-line">${esc(l.commentaires||'')}</span></div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
       <div><label class="form-label">Date de réception</label><input type="date" id="plr-date" class="btn" style="width:100%" value="${isoLocal(new Date())}"/></div>
       <div><label class="form-label">Reçu / contrôlé par</label><input type="text" id="plr-nom" class="btn" style="width:100%" value="${esc(nom)}"/></div>
-      <div style="grid-column:1/3"><label class="form-label">Emplacement de dépôt</label><div style="display:flex"><select id="plr-empl" style="width:100%">${optionsEmplacement('')}</select></div></div>
+      <div style="grid-column:1/3"><label class="form-label">Articles reçus et emplacement de dépôt</label>
+        <table class="lignes-table" style="margin:0"><thead><tr><th>Désignation</th><th style="width:80px;text-align:right">Qté</th><th style="width:90px">Unité</th><th style="width:230px">Emplacement</th><th style="width:28px"></th></tr></thead>
+        <tbody id="plr-lignes"></tbody></table>
+        <button type="button" class="btn btn-sm" style="margin-top:6px" onclick="plrAjouterLigne()">+ Ajouter une ligne</button></div>
       <div><label class="form-label">N° BL fournisseur</label><input type="text" id="plr-bl" class="btn" style="width:100%" placeholder="facultatif"/></div>
       <div><label class="form-label">Remarque (manquant, réserve…)</label><input type="text" id="plr-rem" class="btn" style="width:100%" placeholder="facultatif"/></div>
     </div>
@@ -3351,18 +3382,25 @@ function recevoirPlanningLivraison(ligne) {
     <div class="modal-footer" style="margin-top:14px"><button class="btn" onclick="document.getElementById('modal-pl-recu').remove()">Annuler</button><button class="btn btn-primary" id="plr-ok">Valider la réception</button></div>
   </div>`;
   document.body.appendChild(m);
-  try { emplacementRecherchable(document.getElementById('plr-empl')); } catch(e) {}
+  // une ligne par ligne du commentaire (« 2 palettes de 80*220… » → qté 2, unité palettes)
+  const lignesTxt = String(l.commentaires||'').split(/\n+/).map(x=>x.trim()).filter(Boolean);
+  (lignesTxt.length ? lignesTxt : ['']).forEach(t=>plrAjouterLigne(t));
   document.getElementById('plr-ok').onclick = async () => {
     const d = document.getElementById('plr-date').value, n = document.getElementById('plr-nom').value.trim();
-    const empl = document.getElementById('plr-empl').value, bl = document.getElementById('plr-bl').value.trim(), rem = document.getElementById('plr-rem').value.trim();
+    const bl = document.getElementById('plr-bl').value.trim(), rem = document.getElementById('plr-rem').value.trim();
+    const lignesBR = [...document.querySelectorAll('#plr-lignes tr')].map(tr=>({
+      desc: tr.querySelector('[data-f="desc"]').value.trim(), quantite: nombreDepuisTexte(tr.querySelector('[data-f="qte"]').value),
+      unite: tr.querySelector('[data-f="unite"]').value.trim(), emplacementId: tr.querySelector('select').value })).filter(x=>x.desc);
     if (!d) { alert('Indiquez la date de réception.'); return; }
     if (!n) { alert('Indiquez qui a reçu la livraison.'); return; }
-    if (!empl) { alert('Choisissez l\'emplacement où la livraison a été déposée.'); return; }
+    if (!lignesBR.length) { alert('Ajoutez au moins une ligne (désignation).'); return; }
+    if (lignesBR.some(x=>!x.emplacementId)) { alert('Choisissez l\'emplacement de dépôt de chaque ligne.'); return; }
+    const empl = [...new Set(lignesBR.map(x=>libelleEmplacement(x.emplacementId)))].join(', ');
     const btn = document.getElementById('plr-ok'); btn.disabled = true; btn.textContent = 'Enregistrement…';
     try {
       if (!state._chargeOk) { await loadData(); if (!state._chargeOk) throw new Error('les bons de réception n\'ont pas pu être lus sur le serveur'); }
       const num = genNumeroBL();
-      const texte = 'Reçu le ' + fmtDate(d) + ' – ' + n + ' – ' + num + ' – ' + libelleEmplacement(empl) + (bl ? ' – ' + (/^bl/i.test(bl) ? bl : 'BL ' + bl) : '') + (rem ? ' – ' + rem : '') + ' (ERP)';
+      const texte = 'Reçu le ' + fmtDate(d) + ' – ' + n + ' – ' + num + ' – ' + empl + (bl ? ' – ' + (/^bl/i.test(bl) ? bl : 'BL ' + bl) : '') + (rem ? ' – ' + rem : '') + ' (ERP)';
       const r = await fetch(APPS_SCRIPT_URL,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({action:'setReceptionPlanningLivraison', ligne:l.ligne, date:l.date||'', fournisseur:l.fournisseur||'', texte})}).then(x=>x.json());
       if (!r.ok) throw new Error(r.error || 'refusé');
       const fo = (state.fournisseurs||[]).find(f=>cfNorm(f.nom)===cfNorm(l.fournisseur));
@@ -3371,7 +3409,7 @@ function recevoirPlanningLivraison(ligne) {
         blNumero: num, brNumero: num, blDate: d, date: d, blFourn: bl, remarque: rem,
         creePar: (_user && (_user.nom || _user.login)) || '', controlePar: n, misEnStockPar: '',
         planningRef: { ligne: l.ligne, date: l.date || '', fournisseur: l.fournisseur || '', chantier: l.chantier || '', commentaires: l.commentaires || '' },
-        lignes: [{ desc: (l.chantier ? l.chantier + ' — ' : '') + (l.commentaires || 'Livraison ' + (l.fournisseur||'')), quantite: 0, unite: '', prixUnitaire: 0, repartition: [], horsStock: true, emplacementId: empl }],
+        lignes: lignesBR.map(x=>({ desc: x.desc, quantite: x.quantite>0 ? x.quantite : 0, unite: x.unite, prixUnitaire: 0, repartition: [], horsStock: true, emplacementId: x.emplacementId })),
         created_at: new Date().toISOString(), open: false,
       });
       saveData();
@@ -3581,15 +3619,12 @@ function buildPrintBL(r, fourn) {
       <div class="bl-print-box"><strong>Références</strong>${r.degrade?`Réception en mode dégradé (sans bon de commande)<br>Planning Livraison : prévue le <b>${r.planningRef&&r.planningRef.date?fmtDate(r.planningRef.date):'—'}</b>${r.planningRef&&r.planningRef.chantier?' · '+esc(r.planningRef.chantier):''}`:`Commande liée : <b>${esc(r.cdeNum||'—')}</b>`}<br>N° BL fournisseur : <b>${esc(r.blFourn||'—')}</b>${r.remarque?`<br>Remarque : ${esc(r.remarque)}`:''}</div>
     </div>
     <table class="bl-lignes" style="margin-top:10px">
-      <thead><tr><th>Désignation</th><th>Qté reçue</th><th>Emplacement(s)</th><th class="r">PU HT</th><th class="r">Montant HT</th></tr></thead>
+      <thead><tr><th>Désignation</th><th>Qté reçue</th><th>Emplacement(s)</th></tr></thead>
       <tbody>${(r.lignes||[]).map(l=>`<tr>
         <td>${esc(l.desc)}</td>
-        <td>${l.horsStock?'—':fmtQte(l.quantite)+' '+esc(l.unite||'')}</td>
+        <td>${l.horsStock && !(Number(l.quantite)>0) ? '—' : fmtQte(l.quantite)+' '+esc(l.unite||'')}</td>
         <td>${(l.repartition||[]).map(rp=>esc(libelleEmplacement(rp.emplacementId))+' ('+fmtQte(rp.quantite)+')').join(', ')||(l.emplacementId?esc(libelleEmplacement(l.emplacementId)):'—')}</td>
-        <td class="r">${fmtEuro(l.prixUnitaire)}</td>
-        <td class="r">${fmtEuro((Number(l.quantite)||0)*(Number(l.prixUnitaire)||0))}</td>
       </tr>`).join('')}</tbody>
-      <tfoot><tr><td colspan="4" style="text-align:right;font-weight:700;padding:5px 7px">TOTAL HT</td><td class="r" style="font-weight:700">${fmtEuro(montant)}</td></tr></tfoot>
     </table>
     <div class="bl-sigs">
       <div class="bl-sig-box">Contrôlé par${r.controlePar?`<div style="font-size:12px;font-weight:400;margin-top:8px">${esc(r.controlePar)}</div>`:''}</div>
