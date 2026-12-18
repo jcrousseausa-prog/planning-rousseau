@@ -881,6 +881,7 @@ async function initApp() {
         state.chantiers_erp  = d.chantiers || [];
         state.tranches_erp   = d.tranches  || [];
         const phases = d.phases || [];
+        state.phases_erp_full = phases;
         state.phases_par_tid = {};
         phases.forEach(p=>{ if(!state.phases_par_tid[p.tid]) state.phases_par_tid[p.tid]=[]; state.phases_par_tid[p.tid].push(p.num||p.nom||''); });
         state.phases_par_tranche = {};
@@ -1675,10 +1676,10 @@ let html=`${state._srvReproj===false?'<div style="margin:0 0 8px;padding:7px 12p
 <div class="table-wrap"><table><thead><tr>
 <th style="width:32px">⠿</th>
 <th>Tranche</th><th>Commentaire</th><th style="color:var(--text3);font-size:10px">Début</th><th style="font-size:12px;color:var(--green);font-weight:700">Fin prod</th><th style="color:var(--text3);font-size:10px">Dur.</th>
-<th title="Date CTVX (issue de DATES)">CTVX</th><th title="Date reprojetée : remplace la CTVX comme date de besoin. Vide = identique à la CTVX">Reprojetée</th><th>Statut</th><th style="width:32px;text-align:center" title="Marquer terminé — retire la ligne du planning">✅</th>
+<th title="Date CTVX (issue de DATES)">CTVX</th><th title="Date reprojetée : remplace la CTVX comme date de besoin. Vide = identique à la CTVX">Reprojetée</th><th>Statut</th><th title="Fichiers de taille de la tranche dans le plan de charge usinage : Source = planifié (date de sortie prévue), Sauvegarde = usiné. Rouge si la fin d'usinage est après le début.">Usinage</th><th title="Approvisionnements de la tranche (iso, bardage, tôlerie…) — cliquer pour renseigner">Besoins</th><th style="width:32px;text-align:center" title="Marquer terminé — retire la ligne du planning">✅</th>
 ${IS_READONLY?'':`<th style="width:24px;text-align:center;font-size:10px" title="Figer début">🔒D</th><th style="width:24px;text-align:center;font-size:10px" title="Figer fin">🔒F</th><th style="width:24px;text-align:center;font-size:10px" title="Parallèle">⇉</th><th style="width:60px"></th>`}
 </tr></thead><tbody>`;
-if(!rows.length) html+=`<tr><td colspan="13" class="empty-state">${q?`Aucun résultat pour "${esc(q)}"`:IS_READONLY?'Aucune tranche planifiée.':'Aucune tranche — cliquez sur "+ OF".'}</td></tr>`;
+if(!rows.length) html+=`<tr><td colspan="15" class="empty-state">${q?`Aucun résultat pour "${esc(q)}"`:IS_READONLY?'Aucune tranche planifiée.':'Aucune tranche — cliquez sur "+ OF".'}</td></tr>`;
 rows.forEach((realIdx)=>{
 const t = tr[realIdx];
 const finP=finPos(t,atId);
@@ -1714,6 +1715,8 @@ ondrop="dropRow(event,'${atId}',${realIdx});this.classList.remove('drag-over')">
 <td><input type="date" value="${t.besoin||''}" onchange="updT('${atId}',${realIdx},'besoin',this.value)" ${IS_READONLY?'readonly':''} style="width:110px;font-size:11px;${reprojActive(t)?'opacity:.5;text-decoration:line-through':''}${(!t.besoin && !t.termine)?';border-color:var(--orange)':''}" title="${esc(reprojActive(t)?'CTVX remplacée par la date reprojetée':(t.besoin?'Date CTVX':ctvxPourquoi(t)))}"/></td>
 <td style="white-space:nowrap"><input type="date" value="${esc(t.reproj||t.besoin||'')}" onchange="onReprojChange('${atId}',${realIdx},this.value)" ${IS_READONLY?'readonly':''} style="width:110px;font-size:11px;${reprojActive(t)?'font-weight:700;border-color:var(--orange);background:var(--orange-bg);color:var(--orange)':'color:var(--text3);font-style:italic'}" title="${reprojActive(t)?'Date reprojetée = date de besoin (CTVX d\'origine : '+fmtDate(t.besoin||'')+')':'Identique à la CTVX — saisir une date pour la remplacer'}"/>${(reprojActive(t)&&!IS_READONLY)?`<button onclick="onReprojChange('${atId}',${realIdx},'')" class="btn btn-xs" style="margin-left:3px" title="Revenir à la date CTVX">↺</button>`:''}</td>
 <td>${statusBadge(t,atId,{})}</td>
+<td style="white-space:nowrap">${celluleUsinage(t)}</td>
+<td style="min-width:120px">${celluleBesoins(t)}</td>
 <td style="text-align:center"><span style="font-size:16px;opacity:${t.termine?1:.15}" title="${t.termine?'OF terminé':'Non terminé'}">✅</span></td>
 ${IS_READONLY?'':`
 <td style="text-align:center;padding:2px"><button onclick="toggleFlag('${atId}',${realIdx},'lockDebut')" style="border:none;background:none;cursor:pointer;font-size:12px;opacity:${t.lockDebut?1:.25}" title="Figer début">🔒</button></td>
@@ -1733,6 +1736,227 @@ ${IS_READONLY?'':`
 </tr>`;
 });
 document.getElementById('view-area').innerHTML=html+`</tbody></table></div>`;
+}
+// ═══ BESOINS COUVERTS + STATUT USINAGE (mêmes règles que l'ERP, onglet Planning global) ═══
+// Tranche ERP liée à une ligne du planning (lien erp_tranche_id, sinon nom identique sans ponctuation)
+function erpTrancheDe(t){
+  const trs = state.tranches_erp||[];
+  if(t.erp_tranche_id){ const x = trs.find(e=>String(e.id)===String(t.erp_tranche_id)); if(x) return x; }
+  const k = _normLien(t.tranche), c = trs.filter(e=>_normLien(e.nom)===k);
+  return c.length===1 ? c[0] : null;
+}
+function fichiersTrancheErp(tr){
+  return (state.phases_erp_full||[]).filter(p=>p.tid===tr.id && p.statut!=='termine' && p.statut!=='livre').flatMap(p=>fichiersTailleDe(p));
+}
+function celluleUsinage(t){
+  const tr = erpTrancheDe(t);
+  if(!tr) return '<span style="font-size:10px;color:var(--text3)" title="Tranche non liée à l\'ERP">—</span>';
+  _pcuDemander();
+  return badgeUsinageResume(fichiersTrancheErp(tr), t.debut||'');
+}
+function celluleBesoins(t){
+  const tr = erpTrancheDe(t);
+  if(!tr) return '<span style="font-size:10px;color:var(--text3)" title="Tranche non liée à l\'ERP">—</span>';
+  if(!window._refBesoinsCache && String(tr.besoins||'').includes('"lien"')) chargerRefBesoins().then(()=>renderTable());
+  return `<div ${IS_READONLY?'':`onclick="event.stopPropagation();openBesoinsMenu('${esc(tr.id)}',event)" style="cursor:pointer" title="Cliquer pour renseigner les besoins de la tranche"`}>${besoinsResumeHtml(tr)}</div>`;
+}
+function fichiersTailleDe(ph){ try{ const a = JSON.parse(ph && ph.fichiers_taille || '[]'); return Array.isArray(a) ? a : []; }catch(e){ return []; } }
+// ═══ STATUT D'USINAGE DES FICHIERS DE TAILLE (plan de charge usinage) ══════════
+// Source (P = fichier, K = sortie usinage prévue) → planifié ; Sauvegarde (H = fichier, Q = date) → usiné
+function cleFichier(n){ return String(n||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/\.bvx\s*$/,'').replace(/[^a-z0-9]+/g,''); }
+async function chargerPlanUsinage(force){
+  const r = window._pcuCache;
+  if(!force && r && r.source instanceof Map && (r.charge || Date.now()-r.t < 300000)) return r;
+  const pcu = window._pcuCache = {t:Date.now(), charge:true, source:new Map(), sauv:new Map(), erreur:''};
+  try{
+    const x = await fetch(APPS_SCRIPT_URL,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({action:'getFichiersUsinage'})}).then(r=>r.json());
+    if(!x.ok) throw new Error(x.error||'réponse invalide');
+    const garder = (m,[n,d]) => { const k=cleFichier(n); if(k && (!m.has(k) || (d && d>m.get(k)))) m.set(k, d||''); };
+    (x.source||[]).forEach(l=>garder(pcu.source,l));
+    (x.sauvegarde||[]).forEach(l=>garder(pcu.sauv,l));
+  }catch(e){ pcu.erreur = /Action inconnue|inconnue/i.test(e.message) ? 'Code.gs pas à jour (getFichiersUsinage)' : e.message; }
+  pcu.charge = false; pcu.t = Date.now();
+  return pcu;
+}
+function _rendreSiActif(){
+  try{ if(state.view==='table' || document.querySelector('#view-area table')) renderTable(); }catch(e){}
+}
+function _pcuDemander(){ const c=window._pcuCache; if(!c || (!c.charge && !(c.sauv instanceof Map))) chargerPlanUsinage(true).then(_rendreSiActif); }
+// {e:'usine'|'planifie'|'non_planifie'|'inconnu', d}
+function statutUsinageFichier(f){
+  const pcu = window._pcuCache; if(!pcu || pcu.charge || pcu.erreur || !(pcu.sauv instanceof Map)) return {e:'inconnu', d:''};
+  const k = cleFichier(f.n);
+  if(pcu.sauv.has(k)) return {e:'usine', d:pcu.sauv.get(k)};
+  if(pcu.source.has(k)) return {e:'planifie', d:pcu.source.get(k)};
+  return {e:'non_planifie', d:''};
+}
+function statutUsinageFichiers(fs){
+  const r = {n:fs.length, us:0, pl:0, np:0, inconnu:0, finPrevue:'', finReelle:''};
+  fs.forEach(f=>{ const st = statutUsinageFichier(f);
+    if(st.e==='usine'){ r.us++; if(st.d>r.finReelle) r.finReelle=st.d; }
+    else if(st.e==='planifie'){ r.pl++; if(st.d>r.finPrevue) r.finPrevue=st.d; }
+    else if(st.e==='non_planifie') r.np++; else r.inconnu++; });
+  return r;
+}
+const _USI_STYLE = {
+  usine:'background:var(--green-bg);color:var(--green);border:1px solid var(--green-border)',
+  planifie:'background:var(--blue-bg,#EEF4FB);color:var(--blue);border:1px solid var(--border)',
+  non_planifie:'background:var(--orange-bg);color:var(--orange);border:1px solid var(--orange-border)',
+  retard:'background:var(--red-bg);color:var(--red);border:1px solid var(--red-border)',
+  vide:'color:var(--text3);border:1px dashed var(--border2)'
+};
+function _usiBadge(style, txt, tip){ return `<span title="${esc(tip||'')}" style="display:inline-block;font-size:10px;font-weight:700;border-radius:5px;padding:1px 6px;white-space:nowrap;${_USI_STYLE[style]}">${txt}</span>`; }
+function badgeUsinageFichier(f){
+  const st = statutUsinageFichier(f);
+  if(st.e==='usine') return _usiBadge('usine','✓ Usiné'+(st.d?' '+fmtDate(st.d):''),'Dans l\'onglet Sauvegarde du plan de charge usinage');
+  if(st.e==='planifie'){ const ret = st.d && st.d < today(); return _usiBadge(ret?'retard':'planifie',(ret?'⚠ ':'📅 ')+'Sortie '+(st.d?fmtDate(st.d):'non datée'),'Dans l\'onglet Source du plan de charge usinage (date de sortie d\'usinage prévue)'); }
+  if(st.e==='non_planifie') return _usiBadge('non_planifie','Non planifié','Absent du plan de charge usinage (Source et Sauvegarde)');
+  return '';
+}
+// Résumé pour une tranche / phase. dateLimite = date de début de prod (l'usinage doit être fini avant)
+function badgeUsinageResume(fs, dateLimite){
+  if(!fs.length) return _usiBadge('vide','pas de fichier','Aucun fichier de taille lu pour cette tranche (onglet 📂 Fichiers de taille)');
+  const pcu = window._pcuCache;
+  if(!pcu || pcu.charge || (!pcu.erreur && !(pcu.sauv instanceof Map))) return '<span style="font-size:10px;color:var(--text3)">⟳</span>';
+  if(pcu.erreur) return `<span style="font-size:10px;color:var(--orange)" title="${esc(pcu.erreur)}">⚠ plan de charge illisible</span>`;
+  const r = statutUsinageFichiers(fs), detail = `${r.us}/${r.n} usiné(s)`;
+  const tip = `${r.n} fichier(s) : ${r.us} usiné(s), ${r.pl} planifié(s), ${r.np} non planifié(s)`;
+  if(r.us===r.n) return _usiBadge('usine','✓ Usiné'+(r.finReelle?' '+fmtDate(r.finReelle):''),tip);
+  const tard = r.finPrevue && ((dateLimite && r.finPrevue > dateLimite) || r.finPrevue < today());
+  const sous = `<div style="font-size:9px;color:var(--text3);margin-top:2px">${detail}</div>`;
+  if(r.np) return _usiBadge('non_planifie',`⚠ ${r.np} non planifié(s)`,tip)+sous;
+  return _usiBadge(tard?'retard':'planifie',(tard?'⚠ ':'📅 ')+'fin '+(r.finPrevue?fmtDate(r.finPrevue):'?'), tip+(tard?(dateLimite && r.finPrevue>dateLimite?' — fin d\'usinage après le début de prod':' — date de sortie dépassée'):''))+sous;
+}
+const BESOINS_TYPES = ['Isolant','Pare-pluie','Pare-vapeur','Bardage','Tôlerie','Menuiseries','Ferrures / quincaillerie','Panneaux (OSB, CLT…)','Spécifique'];
+const BESOINS_ETATS = {
+  a_commander:{l:'À commander', c:'var(--red)',    bg:'var(--red-bg)',    bd:'var(--red-border)',    i:'✗'},
+  commande:   {l:'Commandé',    c:'var(--orange)', bg:'var(--orange-bg)', bd:'var(--orange-border)', i:'⏳'},
+  couvert:    {l:'Couvert',     c:'var(--green)',  bg:'var(--green-bg)',  bd:'var(--green-border)',  i:'✓'}
+};
+function besoinsDe(tr){ try{ const o = JSON.parse(tr && tr.besoins || '{}'); return (o && typeof o==='object') ? o : {}; }catch(e){ return {}; } }
+// Valeur d'un besoin : ancienne forme 'couvert' ou forme { e: état manuel, lien: {t:'std', des} | {t:'cde', num, des, fourn} }
+function _besoinObj(v){ return (v && typeof v==='object') ? v : {e: v||''}; }
+
+// Référentiel achats (articles standard + stock, lignes du tableau ACHATS) — chargé à la demande, gardé 5 min
+async function chargerRefBesoins(force){
+  const r = window._refBesoinsCache;
+  if(!force && r && (r.charge || Date.now()-r.t < 300000)) return r;
+  const ref = window._refBesoinsCache = {t:Date.now(), charge:true, std:[], cdes:[], erreur:''};
+  const appel = action => fetch(APPS_SCRIPT_URL,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({action})}).then(x=>x.json()).catch(e=>({ok:false,error:e.message}));
+  const [ach, cf] = await Promise.all([appel('getAchats'), appel('getCommandesFournisseur')]);
+  const kd = d => String(d||'').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/\s+/g,' ');
+  if(ach && ach.ok!==false){
+    const stock = {};
+    (ach.stock_mp||[]).filter(l=>l.statut==='en_stock' && l.type!=='temporaire').forEach(l=>{ const k=kd(l.designation); stock[k]=(stock[k]||0)+(Number(l.quantite)||0); });
+    ref.std = (ach.articles||[]).filter(a=>a.type!=='temporaire' && a.designation)
+      .map(a=>({des:a.designation, unite:a.unite||'', qte:Math.round((stock[kd(a.designation)]||0)*100)/100}))
+      .sort((x,y)=>x.des.localeCompare(y.des,'fr'));
+  } else ref.erreur = 'Articles : '+((ach&&ach.error)||'accès refusé');
+  if(cf && cf.ok){
+    const col = (...n)=>{ for(const x of n){ const c=(cf.colonnes||[]).find(c=>kd(c)===x)||(cf.colonnes||[]).find(c=>kd(c).startsWith(x)); if(c) return c; } return ''; };
+    const cId=(cf.colonnes||[])[0], cDes=col('designation'), cFo=col('fournisseur'), cCh=col('chantier'), cSt=col('statut'), cDispo=col('dispo');
+    ref.cdes = (cf.commandes||[]).map(l=>({num:String(l[cId]||''), des:String(l[cDes]||''), fourn:String(l[cFo]||''), chantier:String(l[cCh]||''), statut:String(l[cSt]||''), dispo:String(l[cDispo]||'').slice(0,10)}))
+      .filter(l=>l.num);
+  } else ref.erreur += (ref.erreur?' · ':'')+'Commandes : '+((cf&&cf.error)||'accès refusé');
+  ref.charge = false; ref.t = Date.now();
+  return ref;
+}
+// État d'un besoin : automatique s'il est lié (stock / statut et date de la commande), sinon l'état saisi
+function etatBesoin(v){
+  const o = _besoinObj(v), l = o.lien, ref = window._refBesoinsCache;
+  if(!l || !ref || ref.charge) return {e:o.e||(l?'commande':''), info: l ? (l.t==='cde' ? l.num : 'stock') : ''};
+  const kd = d => String(d||'').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/\s+/g,' ');
+  if(l.t==='std'){
+    const a = ref.std.find(x=>kd(x.des)===kd(l.des));
+    return a && a.qte>0 ? {e:'couvert', info:'stock '+a.qte+' '+a.unite} : {e:'a_commander', info:'stock vide'};
+  }
+  const c = ref.cdes.find(x=>x.num===l.num && kd(x.des)===kd(l.des)) || ref.cdes.find(x=>x.num===l.num);
+  if(!c) return {e:o.e||'commande', info:l.num+' (introuvable)'};
+  if(/receptionn|recu|livre/.test(kd(c.statut))) return {e:'couvert', info:c.num+' reçue'};
+  const retard = c.dispo && c.dispo < today();
+  return {e:'commande', info:c.num+(c.dispo?' · livr. '+fmtDate(c.dispo):''), retard};
+}
+function besoinsResumeHtml(tr){
+  const b = besoinsDe(tr);
+  const cles = Object.keys(b).filter(k=>BESOINS_ETATS[etatBesoin(b[k]).e]);
+  if(!cles.length) return '<span style="color:var(--text3);font-size:11px;border:1px dashed var(--border2);border-radius:5px;padding:1px 6px">+ renseigner</span>';
+  return cles.map(k=>{
+    const st = etatBesoin(b[k]), e = BESOINS_ETATS[st.e];
+    const rouge = st.retard ? 'background:var(--red-bg);color:var(--red);border:1px solid var(--red-border)' : `background:${e.bg};color:${e.c};border:1px solid ${e.bd}`;
+    const com = _besoinObj(b[k]).c || '';
+    const chip = `<span title="${esc(k)} : ${st.retard?'livraison en retard':e.l}${st.info?' — '+esc(st.info):''}${com?' — 💬 '+esc(com):''}" style="display:inline-block;margin:1px 2px 1px 0;font-size:9.5px;font-weight:600;${rouge};border-radius:4px;padding:1px 5px;white-space:nowrap">${st.retard?'⚠':e.i} ${esc(k.split(' ')[0])}${_besoinObj(b[k]).lien?' 🔗':''}</span>`;
+    const info = com || (st.e!=='couvert' && st.info && _besoinObj(b[k]).lien && _besoinObj(b[k]).lien.t==='cde' ? st.info : '');
+    return info ? `<div style="display:flex;align-items:center;gap:4px;margin:1px 0">${chip}<span style="font-size:9.5px;color:var(--text2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:140px" title="${esc(info)}">${esc(info)}</span></div>` : chip;
+  }).join('');
+}
+async function openBesoinsMenu(trId, e){
+  document.querySelectorAll('.statut-menu').forEach(m=>m.remove());
+  if(IS_READONLY) return;
+  const tr = (state.tranches_erp||[]).find(t=>t.id===trId); if(!tr) return;
+  if(!('besoins' in tr)) { alert('⚠ Le serveur (Apps Script) n\'est pas encore à jour pour enregistrer les besoins : publiez la nouvelle version de Code.gs, puis rechargez l\'ERP.'); return; }
+  const rect = e.currentTarget.getBoundingClientRect();
+  const menu = document.createElement('div');
+  menu.className = 'statut-menu';
+  menu.style.cssText = 'position:fixed;z-index:500;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:0 4px 20px rgba(0,0,0,.15);padding:10px 12px;width:min(880px,96vw);font-size:12px';
+  menu.onclick = ev=>ev.stopPropagation();
+  menu.innerHTML = '<div style="padding:10px;color:var(--text3)">⟳ Chargement des articles et commandes…</div>';
+  document.body.appendChild(menu);
+  const placer = ()=>{ const mh=menu.offsetHeight, mw=menu.offsetWidth; menu.style.top=Math.max(8,Math.min(rect.bottom+4,window.innerHeight-mh-8))+'px'; menu.style.left=Math.max(8,Math.min(rect.left,window.innerWidth-mw-8))+'px'; };
+  placer();
+  setTimeout(()=>document.addEventListener('click', function f(){ menu.remove(); document.removeEventListener('click', f); }), 0);
+  const ref = await chargerRefBesoins();
+  if(!menu.isConnected) return;
+
+  // Choix proposés : articles standard (avec stock) + lignes de commande du chantier (sinon toutes)
+  const ch = (state.chantiers_erp||[]).find(c=>c.id===tr.cid);
+  const kd = d => String(d||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^a-z0-9]+/g,' ').trim();
+  const kch = kd(ch && ch.nom);
+  let cdes = ref.cdes.filter(c=>kch && kd(c.chantier) && (kd(c.chantier).includes(kch) || kch.includes(kd(c.chantier))));
+  if(!cdes.length) cdes = ref.cdes;
+  const choix = new Map();
+  ref.std.forEach(a=>choix.set(`📦 ${a.des} — stock ${a.qte} ${a.unite}`.trim(), {t:'std', des:a.des}));
+  cdes.forEach(c=>choix.set(`🧾 ${c.num} · ${c.fourn} · ${c.des}${c.dispo?' · livr. '+fmtDate(c.dispo):''}`, {t:'cde', num:c.num, des:c.des, fourn:c.fourn}));
+  const texteLien = l => { if(!l) return ''; for(const [t,v] of choix) if(v.t===l.t && (l.t==='std' ? v.des===l.des : v.num===l.num && v.des===l.des)) return t; return l.t==='std' ? '📦 '+l.des : '🧾 '+l.num+' · '+(l.fourn||'')+' · '+(l.des||''); };
+
+  const b = besoinsDe(tr);
+  const types = [...BESOINS_TYPES, ...Object.keys(b).filter(k=>!BESOINS_TYPES.includes(k))];
+  menu.innerHTML = `<div style="font-weight:700;margin-bottom:2px">Besoins — ${esc(tr.nom)}</div>
+    <div style="font-size:10.5px;color:var(--text3);margin-bottom:6px">Lier un article standard (couvert s'il y a du stock) ou une ligne de commande (commandé → couvert à la réception) : l'état se met à jour tout seul.</div>
+    ${ref.erreur?`<div style="font-size:10.5px;color:var(--orange);margin-bottom:6px">⚠ ${esc(ref.erreur)}</div>`:''}
+    <datalist id="besoin-choix">${[...choix.keys()].map(t=>`<option value="${esc(t)}">`).join('')}</datalist>
+    <div style="max-height:60vh;overflow:auto">
+    ${types.map(t=>{ const o=_besoinObj(b[t]); return `<div style="display:flex;align-items:center;gap:6px;margin:3px 0" data-ligne="${esc(t)}">
+      <span style="width:110px;flex-shrink:0">${esc(t)}</span>
+      <select data-etat style="font-size:12px;padding:3px 4px;border:1px solid var(--border);border-radius:6px;width:130px;flex-shrink:0">
+        <option value="">— non concerné</option>${Object.entries(BESOINS_ETATS).map(([k,v])=>`<option value="${k}" ${o.e===k?'selected':''}>${v.i} ${v.l}</option>`).join('')}
+      </select>
+      <input data-lien list="besoin-choix" value="${esc(texteLien(o.lien))}" placeholder="🔗 article std ou n° de commande…" style="flex:1;min-width:0;font-size:11.5px;padding:3px 6px;border:1px solid var(--border);border-radius:6px"/>
+      <input data-com value="${esc(o.c||'')}" placeholder="💬 commentaire (cde, livraison prévue…)" style="width:210px;flex-shrink:0;font-size:11.5px;padding:3px 6px;border:1px solid var(--border);border-radius:6px"/>
+    </div>`; }).join('')}
+    </div>
+    <div style="display:flex;gap:6px;margin-top:8px"><input id="besoin-autre" placeholder="Autre besoin…" style="flex:1;font-size:12px;padding:4px 6px;border:1px solid var(--border);border-radius:6px"/>
+      <button class="btn btn-sm" id="besoin-ok">Enregistrer</button></div>`;
+  placer();
+  // Un lien choisi rend le besoin « concerné » automatiquement
+  menu.querySelectorAll('input[data-lien]').forEach(inp=>inp.onchange=()=>{ const sel=inp.parentNode.querySelector('select[data-etat]'); const l=choix.get(inp.value.trim()); if(l && !sel.value) sel.value = l.t==='std'?'couvert':'commande'; });
+  menu.querySelector('#besoin-ok').onclick = ()=>{
+    const nb = {}, inconnus = [];
+    menu.querySelectorAll('[data-ligne]').forEach(div=>{
+      const t = div.dataset.ligne, etat = div.querySelector('select[data-etat]').value, txt = div.querySelector('input[data-lien]').value.trim(), com = div.querySelector('input[data-com]').value.trim();
+      const ancien = _besoinObj(b[t]).lien;
+      const lien = !txt ? null : (choix.get(txt) || (ancien && txt===texteLien(ancien) ? ancien : null));
+      if(txt && !lien) inconnus.push(t+' : « '+txt+' »');
+      if(!etat && !lien && !com) return;
+      nb[t] = (lien || com) ? Object.assign({e:etat||(lien?'commande':'a_commander')}, lien?{lien}:{}, com?{c:com}:{}) : etat;
+    });
+    if(inconnus.length && !confirm('Lien non reconnu (choisir dans la liste proposée) :\n'+inconnus.join('\n')+'\n\nEnregistrer sans ces liens ?')) return;
+    const autre = menu.querySelector('#besoin-autre').value.trim(); if(autre && !nb[autre]) nb[autre] = 'a_commander';
+    const val = Object.keys(nb).length ? JSON.stringify(nb) : '', avant = tr.besoins;
+    tr.besoins = val; menu.remove(); renderTable();
+    fetch(APPS_SCRIPT_URL,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({action:'setBesoinsTranche', id:tr.id, besoins:val})})
+      .then(x=>x.json()).then(x=>{ if(!x.ok) throw new Error(x.error||'refusé'); toast('✓ Besoins de la tranche enregistrés'); })
+      .catch(e=>{ tr.besoins = avant; renderTable(); alert('Besoins NON enregistrés : '+(e.message||e)+(/inconnue/i.test(e.message||'')?'\n(Code.gs à republier)':'')); });
+  };
 }
 function onSearchInput(el){
   _tableSearch=el.value;
@@ -3184,6 +3408,7 @@ async function refreshErpTranches(){
       if(Array.isArray(d.tranches) && d.tranches.length){
         state.chantiers_erp = d.chantiers || state.chantiers_erp || [];
         state.tranches_erp  = d.tranches;
+        if(Array.isArray(d.phases)) state.phases_erp_full = d.phases;
         state._erpFetchedAt = Date.now();
       }
     }
