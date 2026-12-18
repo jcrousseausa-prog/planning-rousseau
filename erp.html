@@ -3205,6 +3205,7 @@ async function loadFromSheetsfast(){
 // ═══ RENDER ALL ═══════════════════════════════════════════════════════════
 function renderAll(){
   renderPlanning();
+  try{ if(_currentScreen==='fichiers-taille') renderFichiersTaille(); else if(_currentScreen==='planning-global') renderPlanningGlobal(); }catch(e){ console.error(e); }
   renderAchatsMetrics();
   renderCdes();
   renderStockMetrics();
@@ -9184,7 +9185,7 @@ function initPlanningGlobal(){
 
 function renderPlanningGlobal(){
   _pcuDemander();
-  if(!state._refBesoins && state.tranches.some(t=>String(t.besoins||'').includes('"lien"'))) chargerRefBesoins().then(()=>{ if(document.getElementById('pg-content')) renderPlanningGlobal(); });
+  if(!window._refBesoinsCache && state.tranches.some(t=>String(t.besoins||'').includes('"lien"'))) chargerRefBesoins().then(()=>{ if(document.getElementById('pg-content')) renderPlanningGlobal(); });
   const q = (document.getElementById('pg-search')?.value||'').toLowerCase().trim();
   const filtChantier = document.getElementById('pg-filtre-chantier')?.value||'';
   const filtStatut = document.getElementById('pg-filtre-statut')?.value||'';
@@ -9255,6 +9256,8 @@ function renderPlanningGlobal(){
       const ofsTermines = ofsTr.length > 0 && ofsTr.every(o => o.statut==='termine' || o.statut==='produit');
       // Une tranche dont il reste l'usinage à faire reste affichée même si ses OF sont terminés (ou si elle n'a aucun OF)
       if(toutesTerminees || statutTermine || phasesTerminees || (ofsTermines && !usinageAFaire)) return;
+      // Tranche au statut LIVRÉ dans DATES (toutes ses lignes « besoin atelier ») : plus rien à suivre
+      if(trancheLivreeDates(tr)) return;
       // Usinage seul déjà taillé, sans OF : plus rien à produire
       if(!nbOfs && usinageFini && !usinageAFaire && estUsinageSeulDates(tr)) return;
 
@@ -9361,6 +9364,13 @@ function etatTailleGlobal(tr, phs){
   const nb = etats.filter(e=>e===min).length;
   return {etat:min, detail: phs.length>1 ? nb+'/'+phs.length+' phase(s)' : ''};
 }
+// Statut LIVRÉ de la tranche dans le fichier DATES (par code TR, sinon par nom sans accents / tirets / casse)
+function trancheLivreeDates(tr){
+  const k = v => String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/[^A-Z0-9]+/g,' ').trim();
+  const kn = k(tr.nom), idd = String(tr.id_dates||'').trim();
+  const d = (state.dates_erp||[]).find(d=>(idd && d.id_unique && d.id_unique===idd) || k(d.tranche)===kn);
+  return !!(d && d.livre);
+}
 // La tranche a-t-elle de la production en atelier (assemblage / équipement) ? DATES d'abord, sinon un OF hors usinage
 function besoinProdDates(tr, ofs){
   const k = String(tr.nom||'').trim().toLowerCase();
@@ -9387,9 +9397,9 @@ function _besoinObj(v){ return (v && typeof v==='object') ? v : {e: v||''}; }
 
 // Référentiel achats (articles standard + stock, lignes du tableau ACHATS) — chargé à la demande, gardé 5 min
 async function chargerRefBesoins(force){
-  const r = state._refBesoins;
+  const r = window._refBesoinsCache;
   if(!force && r && (r.charge || Date.now()-r.t < 300000)) return r;
-  const ref = state._refBesoins = {t:Date.now(), charge:true, std:[], cdes:[], erreur:''};
+  const ref = window._refBesoinsCache = {t:Date.now(), charge:true, std:[], cdes:[], erreur:''};
   const appel = action => fetch(APPS_SCRIPT_URL,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({action})}).then(x=>x.json()).catch(e=>({ok:false,error:e.message}));
   const [ach, cf] = await Promise.all([appel('getAchats'), appel('getCommandesFournisseur')]);
   const kd = d => String(d||'').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/\s+/g,' ');
@@ -9411,7 +9421,7 @@ async function chargerRefBesoins(force){
 }
 // État d'un besoin : automatique s'il est lié (stock / statut et date de la commande), sinon l'état saisi
 function etatBesoin(v){
-  const o = _besoinObj(v), l = o.lien, ref = state._refBesoins;
+  const o = _besoinObj(v), l = o.lien, ref = window._refBesoinsCache;
   if(!l || !ref || ref.charge) return {e:o.e||(l?'commande':''), info: l ? (l.t==='cde' ? l.num : 'stock') : ''};
   const kd = d => String(d||'').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/\s+/g,' ');
   if(l.t==='std'){
@@ -12329,9 +12339,9 @@ function openTailleMenu(kind, id, e){
 // Source (P = fichier, K = sortie usinage prévue) → planifié ; Sauvegarde (H = fichier, Q = date) → usiné
 function cleFichier(n){ return String(n||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/\.bvx\s*$/,'').replace(/[^a-z0-9]+/g,''); }
 async function chargerPlanUsinage(force){
-  const r = state._pcu;
-  if(!force && r && (r.charge || Date.now()-r.t < 300000)) return r;
-  const pcu = state._pcu = {t:Date.now(), charge:true, source:new Map(), sauv:new Map(), erreur:''};
+  const r = window._pcuCache;
+  if(!force && r && r.source instanceof Map && (r.charge || Date.now()-r.t < 300000)) return r;
+  const pcu = window._pcuCache = {t:Date.now(), charge:true, source:new Map(), sauv:new Map(), erreur:''};
   try{
     const x = await fetch(APPS_SCRIPT_URL,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({action:'getFichiersUsinage'})}).then(r=>r.json());
     if(!x.ok) throw new Error(x.error||'réponse invalide');
@@ -12346,10 +12356,10 @@ function _rendreSiActif(){
   if(document.getElementById('screen-planning-global')?.classList.contains('active')) renderPlanningGlobal();
   if(document.getElementById('screen-fichiers-taille')?.classList.contains('active')) renderFichiersTaille();
 }
-function _pcuDemander(){ if(!state._pcu) chargerPlanUsinage().then(_rendreSiActif); }
+function _pcuDemander(){ const c=window._pcuCache; if(!c || (!c.charge && !(c.sauv instanceof Map))) chargerPlanUsinage(true).then(_rendreSiActif); }
 // {e:'usine'|'planifie'|'non_planifie'|'inconnu', d}
 function statutUsinageFichier(f){
-  const pcu = state._pcu; if(!pcu || pcu.charge || pcu.erreur) return {e:'inconnu', d:''};
+  const pcu = window._pcuCache; if(!pcu || pcu.charge || pcu.erreur || !(pcu.sauv instanceof Map)) return {e:'inconnu', d:''};
   const k = cleFichier(f.n);
   if(pcu.sauv.has(k)) return {e:'usine', d:pcu.sauv.get(k)};
   if(pcu.source.has(k)) return {e:'planifie', d:pcu.source.get(k)};
@@ -12381,8 +12391,8 @@ function badgeUsinageFichier(f){
 // Résumé pour une tranche / phase. dateLimite = date de début de prod (l'usinage doit être fini avant)
 function badgeUsinageResume(fs, dateLimite){
   if(!fs.length) return _usiBadge('vide','pas de fichier','Aucun fichier de taille lu pour cette tranche (onglet 📂 Fichiers de taille)');
-  const pcu = state._pcu;
-  if(!pcu || pcu.charge) return '<span style="font-size:10px;color:var(--text3)">⟳</span>';
+  const pcu = window._pcuCache;
+  if(!pcu || pcu.charge || (!pcu.erreur && !(pcu.sauv instanceof Map))) return '<span style="font-size:10px;color:var(--text3)">⟳</span>';
   if(pcu.erreur) return `<span style="font-size:10px;color:var(--orange)" title="${esc(pcu.erreur)}">⚠ plan de charge illisible</span>`;
   const r = statutUsinageFichiers(fs), detail = `${r.us}/${r.n} usiné(s)`;
   const tip = `${r.n} fichier(s) : ${r.us} usiné(s), ${r.pl} planifié(s), ${r.np} non planifié(s)`;
@@ -12396,6 +12406,10 @@ function badgeUsinageResume(fs, dateLimite){
 function revoirRapportFichiersTaille(){ try{ const r = JSON.parse(localStorage.getItem('erp_ft_dernier_rapport')||'null'); if(r) _ftRapport(r); }catch(e){} }
 function basculerFT(id){ state._ftFerme = state._ftFerme || {}; state._ftFerme[id] = !state._ftFerme[id]; renderFichiersTaille(); }
 function renderFichiersTaille(){
+  try{ _renderFichiersTaille(); }
+  catch(e){ console.error('renderFichiersTaille', e); const el=document.getElementById('ft-content'); if(el) el.innerHTML=`<div style="margin:16px 0;padding:12px;border:1px solid var(--red-border);background:var(--red-bg);color:var(--red);border-radius:8px;font-size:12px">⚠ Affichage des fichiers de taille impossible : ${esc(e.message||e)}</div>`; }
+}
+function _renderFichiersTaille(){
   const el = document.getElementById('ft-content'); if(!el) return;
   _pcuDemander();
   const kd = v => String(v||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'');
@@ -12414,7 +12428,7 @@ function renderFichiersTaille(){
   const blocs = [];
   state.chantiers.slice().sort((a,b)=>String(a.nom).localeCompare(String(b.nom),'fr')).forEach(ch=>{
     if(fCh && ch.id!==fCh) return;
-    const trs = state.tranches.filter(t=>t.cid===ch.id && (avecTermines || !fin(t.statut_erp))).sort((a,b)=>String(a.nom).localeCompare(String(b.nom),'fr'));
+    const trs = state.tranches.filter(t=>t.cid===ch.id && (avecTermines || (!fin(t.statut_erp) && !trancheLivreeDates(t)))).sort((a,b)=>String(a.nom).localeCompare(String(b.nom),'fr'));
     const lignesTr = [];
     trs.forEach(tr=>{
       let phs = state.phases.filter(p=>p.tid===tr.id && (avecTermines || !fin(p.statut)))
