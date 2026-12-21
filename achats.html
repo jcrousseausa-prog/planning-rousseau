@@ -2588,6 +2588,33 @@ function uniteDepuisTexte(v) {
   return String(v||'').replace(/\s/g,'').replace(/^-?[\d.,]+/,'').trim();
 }
 // Personne ayant passé la commande : ERP (creePar / acheteur) sinon colonne ACHETEUR (ou DEMANDEUR / CRÉÉ PAR) du tableau ACHATS
+// Destination d'une ligne de BR : « Stock » (article standard) ou le chantier (article temporaire / ligne ACHATS)
+function chantierLigneBR(r, l) {
+  if (l.typeArticle === 'standard') return 'Stock';
+  if (l.typeArticle === 'temporaire' && l.chantierNom) return l.chantierNom;
+  if (l.chantierLigne) return l.chantierLigne;
+  if (r.degrade) return (r.planningRef && r.planningRef.chantier) || '';
+  // anciens BR : ligne correspondante du tableau ACHATS (même n° de commande, même désignation), sinon la commande
+  const cf = state.cf;
+  if (r.cdeNum && cf && cf.lignes && cf.lignes.length) {
+    const cId = cf.colonnes[0], cDes = cfCol('designation'), cCh = cfCol('chantier');
+    if (cCh) {
+      const rows = cf.lignes.filter(x=>cfCleCde(x[cId])===String(r.cdeNum).toUpperCase());
+      const d = cfNorm(l.descCommande || l.desc);
+      const x = rows.find(x=>cfNorm(x[cDes])===d) || (/-(\d+)$/.test(l.cdeLigneId||'') ? rows[Number(l.cdeLigneId.match(/-(\d+)$/)[1])-1] : null);
+      if (x && x[cCh]) return String(x[cCh]).trim();
+      const ch = [...new Set(rows.map(x=>String(x[cCh]||'').trim()).filter(Boolean))];
+      if (ch.length===1) return ch[0];
+    }
+  }
+  const c = (state.commandes||[]).find(c=>c.id===r.cdeId);
+  return (c && c.chantier_nom) || '';
+}
+function htmlChantierLigneBR(r, l) {
+  const v = chantierLigneBR(r, l);
+  if (!v) return '—';
+  return /^stock$/i.test(v) ? '<b>Stock</b>' : esc(v);
+}
 function createurCommande(cde) {
   if (!cde) return '';
   const interne = cde.miroir ? null : cde;
@@ -2619,7 +2646,7 @@ function trouverCdeReception(texte) {
     chantier_nom: String(rows[0][cCh]||'').trim(),
     lignes: rows.map((l,i)=>{
       const q = nombreDepuisTexte(l[cQte]);
-      return { id: 'bc-'+num+'-'+(i+1), desc: String(l[cDes]||'').trim() || num, qte: q>0?q:1,
+      return { id: 'bc-'+num+'-'+(i+1), desc: String(l[cDes]||'').trim() || num, qte: q>0?q:1, chantier: String(l[cCh]||'').trim(),
                unite: String(l[cUn]||'').trim() || uniteDepuisTexte(l[cQte]), pu: 0, gerer_stock: false, recue: 0 };
     })
   };
@@ -3069,6 +3096,7 @@ async function saveReception() {
     lignes: lignes.map(l=>({
       cdeLigneId: l.cdeLigneId, desc: l.desc, unite: l.unite, prixUnitaire: l.prixUnitaire,
       quantite: l.quantite, repartition: l.repartition,
+      chantierLigne: ((cde.lignes||[]).find(x=>x.id===l.cdeLigneId)||{}).chantier || cde.chantier_nom || '',
     })),
     created_at: new Date().toISOString(), open: false,
   };
@@ -3241,9 +3269,10 @@ function renderReceptions() {
       if (r.open) h += `<tr><td></td><td colspan="9" style="background:var(--bg2,#faf9f6);padding:8px 12px">
         ${r.cdeNum?`<div class="no-print" style="font-size:12px;margin-bottom:6px"><span style="font-size:10px;color:var(--text3);font-weight:600;text-transform:uppercase;margin-right:6px">Commande</span><a href="#" onclick="ouvrirCdeDepuisBR('${r.id}');return false" style="display:inline-flex;gap:5px;border:1px solid var(--border);border-radius:6px;padding:2px 8px;text-decoration:none;color:var(--blue);background:var(--bg)"><b style="font-family:'DM Mono',monospace">${esc(r.cdeNum)}</b><span style="color:var(--text3)">${esc(r.fournNom||'')}</span></a></div>`:''}
         <table class="lignes-table" style="width:100%">
-          <thead><tr><th>Désignation</th><th style="text-align:right">Qté reçue</th><th>Emplacement(s)</th><th style="text-align:right">PU</th><th style="text-align:right">Montant</th></tr></thead>
+          <thead><tr><th>Désignation</th><th>Chantier / Stock</th><th style="text-align:right">Qté reçue</th><th>Emplacement(s)</th><th style="text-align:right">PU</th><th style="text-align:right">Montant</th></tr></thead>
           <tbody>${(r.lignes||[]).map(l=>`<tr>
             <td style="font-weight:500">${esc(l.desc)}</td>
+            <td style="font-size:12px">${htmlChantierLigneBR(r,l)}</td>
             <td class="r">${l.horsStock && !(Number(l.quantite)>0)?'—':fmtQte(l.quantite)+' '+esc(l.unite||'')}</td>
             <td>${(l.repartition||[]).map(rp=>`<span class="emp">${esc(libelleEmplacement(rp.emplacementId))} (${fmtQte(rp.quantite)})</span>`).join(' ')}${l.emplacementId&&!(l.repartition||[]).length?`<span class="emp">${esc(libelleEmplacement(l.emplacementId))}</span>`:''}${r.degrade&&r.remarque?`<div style="font-size:11px;color:var(--text3)">${esc(r.remarque)}</div>`:''}</td>
             <td class="r">${fmtEuro(l.prixUnitaire)}</td>
@@ -3354,6 +3383,7 @@ function plrAjouterLigne(texte) {
   tr.innerHTML = `<td><input data-f="desc" value="${esc(texte)}" placeholder="Désignation" style="width:100%;padding:5px 7px;border:1px solid var(--border);border-radius:6px;font-size:12px"/></td>
     <td><input data-f="qte" value="${m?esc(m[1]):''}" inputmode="decimal" style="width:100%;padding:5px 7px;border:1px solid var(--border);border-radius:6px;font-size:12px;text-align:right"/></td>
     <td><input data-f="unite" value="${m&&m[2]?esc(m[2].toLowerCase()):''}" style="width:100%;padding:5px 7px;border:1px solid var(--border);border-radius:6px;font-size:12px"/></td>
+    <td><input data-f="chantier" list="plr-chantiers" value="${esc(/\bstock\b/i.test(texte) ? 'Stock' : (plrAjouterLigne._chantier||''))}" style="width:100%;padding:5px 7px;border:1px solid var(--border);border-radius:6px;font-size:12px"/></td>
     <td><div style="display:flex"><select style="width:100%;font-size:12px">${optionsEmplacement('')}</select></div></td>
     <td><button type="button" class="btn btn-sm" title="Retirer la ligne" onclick="this.closest('tr').remove()">✕</button></td>`;
   tb.appendChild(tr);
@@ -3372,7 +3402,7 @@ function recevoirPlanningLivraison(ligne) {
       <div><label class="form-label">Date de réception</label><input type="date" id="plr-date" class="btn" style="width:100%" value="${isoLocal(new Date())}"/></div>
       <div><label class="form-label">Reçu / contrôlé par</label><input type="text" id="plr-nom" class="btn" style="width:100%" value="${esc(nom)}"/></div>
       <div style="grid-column:1/3"><label class="form-label">Articles reçus et emplacement de dépôt</label>
-        <table class="lignes-table" style="margin:0"><thead><tr><th>Désignation</th><th style="width:80px;text-align:right">Qté</th><th style="width:90px">Unité</th><th style="width:230px">Emplacement</th><th style="width:28px"></th></tr></thead>
+        <table class="lignes-table" style="margin:0"><thead><tr><th>Désignation</th><th style="width:80px;text-align:right">Qté</th><th style="width:90px">Unité</th><th style="width:150px">Chantier / Stock</th><th style="width:210px">Emplacement</th><th style="width:28px"></th></tr></thead>
         <tbody id="plr-lignes"></tbody></table>
         <button type="button" class="btn btn-sm" style="margin-top:6px" onclick="plrAjouterLigne()">+ Ajouter une ligne</button></div>
       <div><label class="form-label">N° BL fournisseur</label><input type="text" id="plr-bl" class="btn" style="width:100%" placeholder="facultatif"/></div>
@@ -3382,6 +3412,8 @@ function recevoirPlanningLivraison(ligne) {
     <div class="modal-footer" style="margin-top:14px"><button class="btn" onclick="document.getElementById('modal-pl-recu').remove()">Annuler</button><button class="btn btn-primary" id="plr-ok">Valider la réception</button></div>
   </div>`;
   document.body.appendChild(m);
+  m.insertAdjacentHTML('beforeend', `<datalist id="plr-chantiers"><option value="Stock">${(state.chantiers||[]).map(c=>`<option value="${esc(c.nom)}">`).join('')}</datalist>`);
+  plrAjouterLigne._chantier = l.chantier || '';
   // une ligne par ligne du commentaire (« 2 palettes de 80*220… » → qté 2, unité palettes)
   const lignesTxt = String(l.commentaires||'').split(/\n+/).map(x=>x.trim()).filter(Boolean);
   (lignesTxt.length ? lignesTxt : ['']).forEach(t=>plrAjouterLigne(t));
@@ -3390,7 +3422,7 @@ function recevoirPlanningLivraison(ligne) {
     const bl = document.getElementById('plr-bl').value.trim(), rem = document.getElementById('plr-rem').value.trim();
     const lignesBR = [...document.querySelectorAll('#plr-lignes tr')].map(tr=>({
       desc: tr.querySelector('[data-f="desc"]').value.trim(), quantite: nombreDepuisTexte(tr.querySelector('[data-f="qte"]').value),
-      unite: tr.querySelector('[data-f="unite"]').value.trim(), emplacementId: tr.querySelector('select').value })).filter(x=>x.desc);
+      unite: tr.querySelector('[data-f="unite"]').value.trim(), chantier: tr.querySelector('[data-f="chantier"]').value.trim(), emplacementId: tr.querySelector('select').value })).filter(x=>x.desc);
     if (!d) { alert('Indiquez la date de réception.'); return; }
     if (!n) { alert('Indiquez qui a reçu la livraison.'); return; }
     if (!lignesBR.length) { alert('Ajoutez au moins une ligne (désignation).'); return; }
@@ -3401,7 +3433,14 @@ function recevoirPlanningLivraison(ligne) {
       if (!state._chargeOk) { await loadData(); if (!state._chargeOk) throw new Error('les bons de réception n\'ont pas pu être lus sur le serveur'); }
       const num = genNumeroBL();
       const texte = 'Reçu le ' + fmtDate(d) + ' – ' + n + ' – ' + num + ' – ' + empl + (bl ? ' – ' + (/^bl/i.test(bl) ? bl : 'BL ' + bl) : '') + (rem ? ' – ' + rem : '') + ' (ERP)';
-      const r = await fetch(APPS_SCRIPT_URL,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({action:'setReceptionPlanningLivraison', ligne:l.ligne, date:l.date||'', fournisseur:l.fournisseur||'', texte})}).then(x=>x.json());
+      // envoi avec 2 nouveaux essais en cas de coupure réseau (« Failed to fetch ») : le serveur accepte un renvoi déjà écrit
+      const envoyer = () => fetch(APPS_SCRIPT_URL,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({action:'setReceptionPlanningLivraison', ligne:l.ligne, date:l.date||'', fournisseur:l.fournisseur||'', texte, br:num})}).then(x=>x.json());
+      let r = null, derniere = null;
+      for (let essai = 0; essai < 3 && !r; essai++) {
+        try { r = await envoyer(); }
+        catch(e) { derniere = e; btn.textContent = 'Nouvel essai (' + (essai+2) + '/3)…'; await new Promise(ok=>setTimeout(ok, 2500)); }
+      }
+      if (!r) throw new Error((derniere && derniere.message || 'réseau') + ' — le serveur n\'a pas répondu. Vérifiez la colonne E de la ligne ' + l.ligne + ' du Planning Livraison avant de réessayer.');
       if (!r.ok) throw new Error(r.error || 'refusé');
       const fo = (state.fournisseurs||[]).find(f=>cfNorm(f.nom)===cfNorm(l.fournisseur));
       state.receptions.unshift({
@@ -3409,7 +3448,7 @@ function recevoirPlanningLivraison(ligne) {
         blNumero: num, brNumero: num, blDate: d, date: d, blFourn: bl, remarque: rem,
         creePar: (_user && (_user.nom || _user.login)) || '', controlePar: n, misEnStockPar: '',
         planningRef: { ligne: l.ligne, date: l.date || '', fournisseur: l.fournisseur || '', chantier: l.chantier || '', commentaires: l.commentaires || '' },
-        lignes: lignesBR.map(x=>({ desc: x.desc, quantite: x.quantite>0 ? x.quantite : 0, unite: x.unite, prixUnitaire: 0, repartition: [], horsStock: true, emplacementId: x.emplacementId })),
+        lignes: lignesBR.map(x=>({ desc: x.desc, quantite: x.quantite>0 ? x.quantite : 0, unite: x.unite, chantierLigne: x.chantier, prixUnitaire: 0, repartition: [], horsStock: true, emplacementId: x.emplacementId })),
         created_at: new Date().toISOString(), open: false,
       });
       saveData();
@@ -3619,9 +3658,10 @@ function buildPrintBL(r, fourn) {
       <div class="bl-print-box"><strong>Références</strong>${r.degrade?`Réception en mode dégradé (sans bon de commande)<br>Planning Livraison : prévue le <b>${r.planningRef&&r.planningRef.date?fmtDate(r.planningRef.date):'—'}</b>${r.planningRef&&r.planningRef.chantier?' · '+esc(r.planningRef.chantier):''}`:`Commande liée : <b>${esc(r.cdeNum||'—')}</b>`}<br>N° BL fournisseur : <b>${esc(r.blFourn||'—')}</b>${r.remarque?`<br>Remarque : ${esc(r.remarque)}`:''}</div>
     </div>
     <table class="bl-lignes" style="margin-top:10px">
-      <thead><tr><th>Désignation</th><th>Qté reçue</th><th>Emplacement(s)</th></tr></thead>
+      <thead><tr><th>Désignation</th><th>Chantier / Stock</th><th>Qté reçue</th><th>Emplacement(s)</th></tr></thead>
       <tbody>${(r.lignes||[]).map(l=>`<tr>
         <td>${esc(l.desc)}</td>
+        <td>${htmlChantierLigneBR(r,l)}</td>
         <td>${l.horsStock && !(Number(l.quantite)>0) ? '—' : fmtQte(l.quantite)+' '+esc(l.unite||'')}</td>
         <td>${(l.repartition||[]).map(rp=>esc(libelleEmplacement(rp.emplacementId))+' ('+fmtQte(rp.quantite)+')').join(', ')||(l.emplacementId?esc(libelleEmplacement(l.emplacementId)):'—')}</td>
       </tr>`).join('')}</tbody>
