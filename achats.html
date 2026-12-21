@@ -3440,19 +3440,24 @@ function recevoirPlanningLivraison(ligne) {
         try { r = await envoyer(); }
         catch(e) { derniere = e; btn.textContent = 'Nouvel essai (' + (essai+2) + '/3)…'; await new Promise(ok=>setTimeout(ok, 2500)); }
       }
-      if (!r) throw new Error((derniere && derniere.message || 'réseau') + ' — le serveur n\'a pas répondu. Vérifiez la colonne E de la ligne ' + l.ligne + ' du Planning Livraison avant de réessayer.');
+      if (!r) {
+        // le serveur ne répond pas pour l'écriture dans le Planning Livraison : on peut quand même créer le BR (historique)
+        if (!confirm('Le serveur ne répond pas pour écrire dans le Planning Livraison (' + (derniere && derniere.message || 'réseau') + ').\n\nCréer quand même le bon de réception ' + num + ' ?\nLa livraison sortira de la liste de l\'ERP ; la colonne E de la ligne ' + l.ligne + ' du Planning Livraison sera à remplir à la main.')) throw new Error('annulé — rien n\'a été enregistré');
+        r = {ok:true, sansColonneE:true};
+      }
       if (!r.ok) throw new Error(r.error || 'refusé');
       const fo = (state.fournisseurs||[]).find(f=>cfNorm(f.nom)===cfNorm(l.fournisseur));
       state.receptions.unshift({
         id: uid(), degrade: true, cdeId: '', cdeNum: '', fournId: fo ? fo.id : '', fournNom: l.fournisseur || '',
         blNumero: num, brNumero: num, blDate: d, date: d, blFourn: bl, remarque: rem,
         creePar: (_user && (_user.nom || _user.login)) || '', controlePar: n, misEnStockPar: '',
+        colonneE: !r.sansColonneE,
         planningRef: { ligne: l.ligne, date: l.date || '', fournisseur: l.fournisseur || '', chantier: l.chantier || '', commentaires: l.commentaires || '' },
         lignes: lignesBR.map(x=>({ desc: x.desc, quantite: x.quantite>0 ? x.quantite : 0, unite: x.unite, chantierLigne: x.chantier, prixUnitaire: 0, repartition: [], horsStock: true, emplacementId: x.emplacementId })),
         created_at: new Date().toISOString(), open: false,
       });
       saveData();
-      l.recu = true; l.controle = texte;
+      l.recu = true; l.controle = r.sansColonneE ? 'Reçu – ' + num + ' (colonne E non renseignée)' : texte;
       m.remove(); renderPrevisionnel(); try { renderReceptions(); } catch(e) {}
       toast('✅ ' + num + ' créé (mode dégradé) — livraison ' + (l.fournisseur||'') + ' notée reçue');
     } catch(e) {
@@ -3473,7 +3478,7 @@ function renderPrevisionnel() {
   const q = cfNorm(document.getElementById('prev-search')?.value||'');
   const auj = isoLocal(new Date());
   // 1) fichier « Planning Livraison »
-  const toutes = P.lignes.map(l=>Object.assign({source:'planning'}, l));
+  const toutes = P.lignes.map(l=>{ const x = Object.assign({source:'planning'}, l); if(!x.recu){ const b = brDeLigneplanning(l); if(b){ x.recu = true; x.controle = 'Reçu – ' + recepNumero(b) + ' (colonne E non renseignée)'; } } return x; });
   // 2) tableau ACHATS : lignes dont RECUP/LIV = ATELIER, date = colonne DISPO
   const cf = state.cf || {colonnes:[], lignes:[]};
   if (cf.lignes && cf.lignes.length) {
