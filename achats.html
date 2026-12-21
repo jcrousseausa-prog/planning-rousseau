@@ -3405,10 +3405,12 @@ function recevoirPlanningLivraison(ligne) {
         <table class="lignes-table" style="margin:0"><thead><tr><th>Désignation</th><th style="width:80px;text-align:right">Qté</th><th style="width:90px">Unité</th><th style="width:150px">Chantier / Stock</th><th style="width:210px">Emplacement</th><th style="width:28px"></th></tr></thead>
         <tbody id="plr-lignes"></tbody></table>
         <button type="button" class="btn btn-sm" style="margin-top:6px" onclick="plrAjouterLigne()">+ Ajouter une ligne</button></div>
+      <div><label class="form-label">Contrôle visuel (colonne E du Planning Livraison)</label><select id="plr-controle" class="btn" style="width:100%"><option>CONFORME</option><option>NON CONFORME</option><option>CONFORME/NON CONFORME</option></select></div>
+      <div></div>
       <div><label class="form-label">N° BL fournisseur</label><input type="text" id="plr-bl" class="btn" style="width:100%" placeholder="facultatif"/></div>
       <div><label class="form-label">Remarque (manquant, réserve…)</label><input type="text" id="plr-rem" class="btn" style="width:100%" placeholder="facultatif"/></div>
     </div>
-    <div style="font-size:11px;color:var(--text3);margin-top:10px;line-height:1.5">Crée un <b>bon de réception « mode dégradé »</b> (onglet Bons de réception, imprimable) <b>sans entrée en stock ni création d'article</b>, et note la réception dans la colonne E du Planning Livraison : la livraison sort de la liste pour tout le monde.</div>
+    <div style="font-size:11px;color:var(--text3);margin-top:10px;line-height:1.5">Crée un <b>bon de réception « mode dégradé »</b> (onglet Bons de réception, imprimable) <b>sans entrée en stock ni création d'article</b>, et met la colonne E du Planning Livraison sur le contrôle choisi (le détail est ajouté en note sur la cellule) : la livraison sort de la liste pour tout le monde.</div>
     <div class="modal-footer" style="margin-top:14px"><button class="btn" onclick="document.getElementById('modal-pl-recu').remove()">Annuler</button><button class="btn btn-primary" id="plr-ok">Valider la réception</button></div>
   </div>`;
   document.body.appendChild(m);
@@ -3434,7 +3436,7 @@ function recevoirPlanningLivraison(ligne) {
       const num = genNumeroBL();
       const texte = 'Reçu le ' + fmtDate(d) + ' – ' + n + ' – ' + num + ' – ' + empl + (bl ? ' – ' + (/^bl/i.test(bl) ? bl : 'BL ' + bl) : '') + (rem ? ' – ' + rem : '') + ' (ERP)';
       // envoi avec 2 nouveaux essais en cas de coupure réseau (« Failed to fetch ») : le serveur accepte un renvoi déjà écrit
-      const envoyer = () => fetch(APPS_SCRIPT_URL,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({action:'setReceptionPlanningLivraison', ligne:l.ligne, date:l.date||'', fournisseur:l.fournisseur||'', texte, br:num})}).then(x=>x.json());
+      const envoyer = () => fetch(APPS_SCRIPT_URL,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({action:'setReceptionPlanningLivraison', ligne:l.ligne, date:l.date||'', fournisseur:l.fournisseur||'', texte, br:num, controle:document.getElementById('plr-controle').value})}).then(x=>x.json());
       let r = null, derniere = null;
       for (let essai = 0; essai < 3 && !r; essai++) {
         try { r = await envoyer(); }
@@ -3457,7 +3459,7 @@ function recevoirPlanningLivraison(ligne) {
         created_at: new Date().toISOString(), open: false,
       });
       saveData();
-      l.recu = true; l.controle = r.sansColonneE ? 'Reçu – ' + num + ' (colonne E non renseignée)' : texte;
+      l.recu = true; l.controle = r.sansColonneE ? 'Reçu – ' + num + ' (colonne E non renseignée)' : (r.controle || 'CONFORME') + ' – ' + texte;
       m.remove(); renderPrevisionnel(); try { renderReceptions(); } catch(e) {}
       toast('✅ ' + num + ' créé (mode dégradé) — livraison ' + (l.fournisseur||'') + ' notée reçue');
     } catch(e) {
