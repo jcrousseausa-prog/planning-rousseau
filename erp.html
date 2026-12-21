@@ -1962,6 +1962,10 @@ async function retryConnection() {
 const TABLES_SYNC = ['chantiers','tranches','phases','articles','cdes','stock','bls','retours','interim','heures','employes','aleas'];
 const CLE_TABLE = { interim:'key' };
 let _baseSnap = null;
+// Lignes d'heures que CETTE page sait exister sur le serveur (chargement, fusion, enregistrements réussis).
+// Une ligne connue qui n'est plus dans l'état local a été retirée ici → elle est demandée en suppression au serveur.
+let _heuresConnues = null;
+function _majHeuresConnues(liste){ try{ _heuresConnues = new Set((liste||[]).map(h=>String(h && h.id)).filter(x=>x && x!=='undefined')); }catch(e){ _heuresConnues = null; } }
 let _savePromise = null;
 let _editSeq = 0;
 let _remoteChanged = false;
@@ -2084,6 +2088,7 @@ function _appliquerFusion(remote, mode, hash){
   _evt('FUSION appliquée mode='+mode);
   const _ui=_uiOpenMemo();
   TABLES_SYNC.forEach(t=>{ state[t]=f.tables[t]; });
+  if (Array.isArray(remote.heures)) { const k = new Set(_heuresConnues||[]); remote.heures.forEach(h=>{ if(h && h.id) k.add(String(h.id)); }); _heuresConnues = k; }
   _uiOpenRestore(_ui);
   state.chantiers.sort((a,b)=>String(a.nom||'').localeCompare(String(b.nom||''),'fr',{sensitivity:'base'}));
   if(hash) _lastSaveHash=hash;
@@ -2409,13 +2414,20 @@ async function _saveToSheetsImpl() {
     }
     // VERROU HEURES : on indique au serveur les lignes d'heures que CETTE page a elle-même retirées depuis son dernier chargement / enregistrement.
     // Le serveur ne supprime rien d'autre : une page périmée ne peut plus effacer des heures saisies ailleurs.
+    let suppEnvoyees = [];
     if (payload.heures) {
       let supp = [];
       try {
         const bs = _baseSnap && _baseSnap.heures;
-        if (bs && bs.canon) { const ici = new Set(payload.heures.map(h=>String(h && h.id))); bs.canon.forEach((v,k)=>{ if(!ici.has(k)) supp.push(k); }); }
+        const ici = new Set(payload.heures.map(h=>String(h && h.id)));
+        if (bs && bs.canon) bs.canon.forEach((v,k)=>{ if(!ici.has(k)) supp.push(k); });
+        if (_heuresConnues) _heuresConnues.forEach(k=>{ if(!ici.has(k)) supp.push(k); });
+        supp = [...new Set(supp)];
+        // garde-fou : jamais de suppression massive (état local vidé par erreur)
+        if (!payload.heures.length || (supp.length > 300 && supp.length > payload.heures.length)) { console.warn('heures_suppr ignoré (suppression massive)', supp.length); supp = []; }
       } catch(e) { supp = []; }
       payload.heures_suppr = supp;
+      suppEnvoyees = supp;
     }
     // Photo de ce qui part RÉELLEMENT vers le serveur (prise au même instant que l'envoi) : si l'utilisateur modifie
     // autre chose pendant que l'enregistrement est en vol, cette modification ne doit PAS entrer dans la base,
@@ -2440,7 +2452,10 @@ async function _saveToSheetsImpl() {
     if (r.ok) {
       setOnline();
       if (r.hash) _lastSaveHash = r.hash;
+      // la photo de base garde l'ancienne version des tables NON envoyées (ex. heures non chargées) au lieu de les vider
+      if (snapEnvoi && _baseSnap) { ['heures','interim','employes'].forEach(t=>{ if(!payload[t] && _baseSnap[t]) snapEnvoi[t] = _baseSnap[t]; }); }
       _baseSnap = snapEnvoi;
+      if (payload.heures) { try { const sup = new Set(suppEnvoyees); const k = new Set([...(_heuresConnues||[])].filter(x=>!sup.has(x))); payload.heures.forEach(h=>{ if(h && h.id) k.add(String(h.id)); }); _heuresConnues = k; } catch(e) {} }
       _remoteChanged=false; _barreDistante(null);
       setSyncPill('ok', 'Enregistré ' + new Date().toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'}));
       return true;
@@ -2512,6 +2527,7 @@ async function loadFromSheets(opts) {
       state.retours   = r.data.retours||[];
       state.interim   = r.data.interim||[];
       state.heures    = r.data.heures||[];
+      _majHeuresConnues(state.heures);
       state.employes  = r.data.employes||[];
       state.aleas     = r.data.aleas||[];
       if(rSuivi.ok){ state.suivi_prod = rSuivi.articles||[]; state._suiviChargeLe = Date.now(); _retirerOrphelinsSuivi(); }
@@ -7147,9 +7163,26 @@ function _doublonsPresence(empId, sem){
   const par = {};
   (state.heures||[]).filter(h=>h.emp_id===empId && h.semaine===sem && h.type_saisie==='presence' && !String(h.id||'').startsWith('pt_')).forEach(l=>{ (par[l.jour] = par[l.jour]||[]).push(l); });
   return JOURS_SEMAINE.filter(j=>par[j] && par[j].length>1).map(j=>{
-    const a = par[j], garde = a.find(x=>x.absent) || a.find(x=>x.horaire) || a[0];
+    const a = par[j], garde = a[a.length-1];   // saisie la plus récente (les lignes sont dans l'ordre d'enregistrement)
     return {jour:j, garde, autres:a.filter(x=>x!==garde)};
   });
+}
+// Ligne de présence affichée pour un jour : la PLUS RÉCENTE (dernière) saisie de présence, sinon horaire, sinon absence
+function _lignePresenceJour(lignes, j){
+  const der = f => { for(let i=lignes.length-1;i>=0;i--){ if(f(lignes[i])) return lignes[i]; } return null; };
+  return der(x=>x.jour===j&&x.type_saisie==='presence') || der(x=>x.jour===j&&x.horaire) || der(x=>x.jour===j&&x.absent&&!x.chantier1) || null;
+}
+function _doublonsSemaine(sem){
+  return (state.employes||[]).map(e=>({e, d:_doublonsPresence(e.id, sem)})).filter(x=>x.d.length);
+}
+function nettoyerDoublonsSemaine(sem){
+  const liste = _doublonsSemaine(sem), suppr = liste.flatMap(x=>x.d.flatMap(d=>d.autres));
+  if(!suppr.length){ toast('Aucun doublon'); return; }
+  if(!confirm(suppr.length+' ancienne(s) saisie(s) en double, semaine '+_affLib(sem)+' ('+liste.length+' personne(s)).\n\nPour chaque jour, la saisie la PLUS RÉCENTE est conservée et les anciennes sont supprimées (elles restent récupérables dans l\'onglet ERP_Heures_corbeille).\n\nContinuer ?')) return;
+  const ids = new Set(suppr.map(x=>x.id));
+  state.heures = state.heures.filter(h=>!ids.has(h.id));
+  scheduleSave(); renderPlanningRessources();
+  toast('✓ '+suppr.length+' doublon(s) supprimé(s)');
 }
 function _ligneTxt(l){ return (l.absent||l.horaire||'sans horaire')+' · '+fmtH(+l.h_mat||0)+' · '+(l.atelier||'?')+' · réf. …'+String(l.id||'').slice(-5)+(l.comment?' · '+l.comment:''); }
 function _doublonsTexte(empId, sem){
@@ -7509,6 +7542,10 @@ function renderPlanningRessources(){
     </div>
   </div>`;
 
+  const _dbl = _doublonsSemaine(semSel), _nbDbl = _dbl.reduce((s,x)=>s+x.d.reduce((t,d)=>t+d.autres.length,0),0);
+  if(_nbDbl) html += `<div class="no-print" style="margin:-6px 0 12px;padding:9px 12px;border-radius:8px;background:var(--orange-bg);border:1px solid var(--orange-border);color:var(--orange);font-size:12px;display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+    <span>⚠ <b>${_nbDbl} ancienne(s) saisie(s) en double</b> cette semaine (${_dbl.map(x=>esc(x.e.nom)).slice(0,6).join(', ')}${_dbl.length>6?'…':''}) : le tableau affiche la saisie la plus récente, mais les totaux et impressions d'autres écrans peuvent être faussés.</span>
+    <button class="btn btn-sm btn-orange" onclick="nettoyerDoublonsSemaine('${semSel}')">Nettoyer (garder la plus récente)</button></div>`;
   html += `<div class="planning-print" style="overflow-x:auto">
     <table style="width:100%;border-collapse:collapse;min-width:750px">
       <thead>
@@ -7557,7 +7594,7 @@ function renderPlanningRessources(){
     emps.forEach((emp,idx)=>{
       const lignes = heuresSem.filter(h=>h.emp_id===emp.id);
       // Total = lignes présence uniquement (pas les heures chantier)
-      const lignesP = lignes.filter(l=>l.type_saisie==='presence'||l.horaire);
+      const lignesP = JOURS_SEMAINE.map(j=>{ const l=_lignePresenceJour(lignes,j); return l && (l.type_saisie==='presence'||l.horaire) ? l : null; }).filter(Boolean);
       const totalHBrut = (lignesP.length ? lignesP : lignes.filter(l=>l.chantier1))
         .reduce((s,l)=>s+(+l.h_mat||0),0);
       // Pause hors temps de travail : 0.25h déduits par jour réellement travaillé
@@ -7571,7 +7608,7 @@ function renderPlanningRessources(){
         <td style="padding:6px 12px;font-weight:600;font-size:12px;border:1px solid var(--border)">${esc(emp.nom)} ${esc(emp.prenom)}${_affTagSem(emp,semSel)}</td>
         <td style="padding:6px 8px;text-align:center;border:1px solid var(--border)"><span class="${badge}" style="font-size:9px">${libStatutCourt(emp.statut)}</span></td>
         ${JOURS_SEMAINE.map(j=>{
-          const l = lignes.find(x=>x.jour===j&&x.type_saisie==='presence') || lignes.find(x=>x.jour===j&&x.horaire) || lignes.find(x=>x.jour===j&&x.absent&&!x.chantier1) || null;
+          const l = _lignePresenceJour(lignes, j);
           const abs = l?.absent||'';
           const horaire = l?.horaire||'';
           let cellContent = '';
@@ -7616,11 +7653,7 @@ function editCellPlanning(empId, semaine, jour){
   _cellSemaine = semaine;
   _cellJour = jour;
 
-  const existing = (state.heures||[]).find(h=>
-    h.emp_id===empId && h.semaine===semaine && h.jour===jour && h.type_saisie==='presence'
-  ) || (state.heures||[]).find(h=>
-    h.emp_id===empId && h.semaine===semaine && h.jour===jour && h.horaire
-  );
+  const existing = _lignePresenceJour((state.heures||[]).filter(h=>h.emp_id===empId && h.semaine===semaine && (h.type_saisie==='presence'||h.horaire)), jour);
 
   document.getElementById('modal-presence-atelier').value = existing?.atelier || atelierDe((state.employes||[]).find(e=>e.id===empId), semaine) || 'B2';
   document.getElementById('modal-presence-absent').value = existing?.absent||'';
