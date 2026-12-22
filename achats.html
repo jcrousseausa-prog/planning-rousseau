@@ -1346,6 +1346,7 @@ async function init() {
   renderArticles();
   renderMetrics();
   renderReappro();
+  try { renderLivraisons(); } catch(e) { console.warn(e); }   // l'écran Bons de livraison peut être ouvert avant la fin du chargement
   setSyncPill('ok','Synchronisé');
   document.getElementById('rt-label').textContent = 'Connecté';
 }
@@ -1416,7 +1417,7 @@ function majBandeauEtat() {
 async function reessayerChargement() {
   setSyncPill('saving','Chargement…');
   const ok = await loadData();
-  if (ok) { try { populateFournSelects(); populateChantierSelects(); renderCdes(); renderFourns(); renderReceptions(); renderSorties(); renderRecapCommandes(); renderPrevisionnel(); renderStock(); renderArticles(); renderMetrics(); renderReappro(); } catch(e) { console.warn(e); } setSyncPill('ok','Synchronisé'); toast('✅ Données relues sur le serveur'); }
+  if (ok) { try { populateFournSelects(); populateChantierSelects(); renderCdes(); renderFourns(); renderReceptions(); renderSorties(); renderRecapCommandes(); renderPrevisionnel(); renderStock(); renderArticles(); renderMetrics(); renderReappro(); renderLivraisons(); } catch(e) { console.warn(e); } setSyncPill('ok','Synchronisé'); toast('✅ Données relues sur le serveur'); }
   else setSyncPill('error','Non chargé');
 }
 // Un seul enregistrement à la fois : si l'utilisateur enchaîne les saisies, un seul envoi (le plus récent) part ensuite — plus léger, et jamais dans le désordre.
