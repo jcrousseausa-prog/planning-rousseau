@@ -5652,6 +5652,21 @@ async function annulerBLiv(id) {
   b.statut = 'annule'; b.annulePar = (_user && (_user.nom||_user.login)) || ''; b.annule_at = new Date().toISOString();
   await enregistrerBLiv(b, false);
 }
+// Modifier un BL validé : il repasse en brouillon, les quantités sorties du stock y reviennent (même emplacement),
+// puis elles ressortent à la nouvelle validation. La réouverture est tracée dans b.historique.
+async function rouvrirBLiv(id) {
+  const b = state.bons_livraison.find(x=>x.id===id); if (!b || b.statut!=='valide') return;
+  const sorties = (b.lignes||[]).filter(l=>l.source==='stock' && (Number(l.sortieStock)||0)>0.001 && !l.retourStock);
+  if (!confirm('Modifier '+b.numero+' ?\n\nLe BL repasse en BROUILLON'+(sorties.length
+      ? ' et les articles sortis du stock y reviennent :\n'+sorties.map(l=>'• '+l.designation+' : '+fmtQte(l.sortieStock)+' '+(l.unite||'')).join('\n')+'\n\nIls ressortiront du stock quand vous le validerez à nouveau.'
+      : ' (aucun article de stock : rien ne bouge dans le stock).')+'\n\nContinuer ?')) return;
+  if (sorties.length) { remettreEnStockBLiv(b); try { renderStock(); renderArticles(); renderReappro(); } catch(e) {} }
+  (b.lignes||[]).forEach(l=>{ delete l.sortieStock; delete l.retourStock; delete l.lotRef; });
+  b.historique = (b.historique||[]).concat([{ action:'réouvert pour modification', par:(_user && (_user.nom||_user.login)) || '', at:new Date().toISOString(), validePar:b.validePar||'', valide_at:b.valide_at||'' }]);
+  b.statut = 'brouillon'; delete b.validePar; delete b.valide_at;
+  await enregistrerBLiv(b, false);
+  openEditBLiv(b.id);
+}
 function toggleBLiv(id) { const b = state.bons_livraison.find(x=>x.id===id); if (b) { b.open = !b.open; renderLivraisons(); } }
 function renderLivraisons() {
   const elL = document.getElementById('bliv-list'); if (!elL) return;
@@ -5683,7 +5698,7 @@ function renderLivraisons() {
       const resume = lg.slice(0,2).map(l=>esc(l.designation)+' ('+fmtQte(l.quantite)+' '+esc(l.unite||'')+')').join(', ') + (lg.length>2 ? ' <span style="color:var(--text3)">+ '+(lg.length-2)+' autre(s)</span>' : '');
       const actions = b.statut==='brouillon'
         ? `<button class="btn btn-sm rw" onclick="openEditBLiv('${b.id}')">✎ Modifier</button> <button class="btn btn-sm btn-primary rw" onclick="validerBLiv('${b.id}')">✓ Valider + imprimer</button> <button class="btn btn-sm rw" title="Annuler ce brouillon" onclick="annulerBLiv('${b.id}')">✕</button>`
-        : `<button class="btn btn-sm" onclick="openPrintBLiv('${b.id}')">🖨 BL</button>${b.statut==='valide'?` <button class="btn btn-sm rw" title="Annuler ce BL" onclick="annulerBLiv('${b.id}')">✕</button>`:''}`;
+        : `<button class="btn btn-sm" onclick="openPrintBLiv('${b.id}')">🖨 BL</button>${b.statut==='valide'?` <button class="btn btn-sm rw" title="Repasser ce BL en brouillon pour le modifier (les articles sortis du stock y reviennent, puis ressortent à la nouvelle validation)" onclick="rouvrirBLiv('${b.id}')">✎ Modifier</button> <button class="btn btn-sm rw" title="Annuler ce BL" onclick="annulerBLiv('${b.id}')">✕</button>`:''}`;
       let h = `<tr style="cursor:pointer${b.statut==='annule'?';opacity:.55':''}" onclick="toggleBLiv('${b.id}')">
         <td><span class="chevron${b.open?' open':''}">▶</span></td>
         <td class="num-cde">${esc(b.numero)}</td>
@@ -5701,7 +5716,7 @@ function renderLivraisons() {
           <tbody>${lg.map(l=>`<tr><td style="font-weight:500">${esc(l.designation)}</td><td class="r">${fmtQte(l.quantite)} ${esc(l.unite||'')}</td>
             <td style="font-size:12px">${l.source==='stock' ? '📦 stock · '+esc(libelleEmplacement(l.emplacementId))+(b.statut==='valide'?' — sorti : '+fmtQte(l.sortieStock||0):(b.statut==='annule'?(l.retourStock?' — remis en stock : '+fmtQte(l.retourStock):' — aucun mouvement'):' — sortie à la validation')) : (l.source==='catalogue'?'Article standard hors stock':'Article libre')}</td></tr>`).join('')}</tbody>
         </table>
-        <div style="font-size:11px;color:var(--text3);margin-top:6px">Créé par ${esc(b.creePar||'—')} le ${esc(fmtHeureFR(b.created_at))}${b.valide_at?' · validé par '+esc(b.validePar||'—')+' le '+esc(fmtHeureFR(b.valide_at)):''}${b.annule_at?' · annulé par '+esc(b.annulePar||'—')+' le '+esc(fmtHeureFR(b.annule_at)):''}</div></td></tr>`;
+        <div style="font-size:11px;color:var(--text3);margin-top:6px">Créé par ${esc(b.creePar||'—')} le ${esc(fmtHeureFR(b.created_at))}${(b.historique||[]).map(h=>' · '+esc(h.action)+' par '+esc(h.par||'—')+' le '+esc(fmtHeureFR(h.at))).join('')}${b.valide_at?' · validé par '+esc(b.validePar||'—')+' le '+esc(fmtHeureFR(b.valide_at)):''}${b.annule_at?' · annulé par '+esc(b.annulePar||'—')+' le '+esc(fmtHeureFR(b.annule_at)):''}</div></td></tr>`;
       return h;
     }).join('')}</tbody>
   </table></div>`;
