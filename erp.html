@@ -12606,6 +12606,7 @@ function _renderFichiersTaille(){
       <span style="flex:1"></span>
       ${rapport ? `<span style="color:var(--text3)">Dernière lecture sur ce poste : ${esc(fmt(rapport.t))} — ${rapport.total} fichier(s) lu(s)${rapport.nonRattaches.length?`, <a href="#" onclick="revoirRapportFichiersTaille();return false" style="color:var(--orange);font-weight:700">${rapport.nonRattaches.length} non rattaché(s)</a>`:''}</span>` : '<span style="color:var(--text3)">Aucune lecture faite sur ce poste : cliquez une fois sur « 📂 Lire les fichiers de taille » (ensuite la relecture est automatique)</span>'}
       <a href="#" onclick="chargerPlanUsinage(true).then(_rendreSiActif);return false" style="color:var(--blue)" title="Relire les onglets Source et Sauvegarde du plan de charge usinage">↻ plan de charge</a>
+      <a href="#" onclick="lireFichiersTaille(true);return false" style="color:var(--blue)" title="Choisir un autre dossier sur le serveur (ex. S:\\1-CONSTRUCTION-bois\\05- PRODUCTION\\1- A FAIRE_HUNDEGGER)">📂 choisir un autre dossier</a>
       <a href="#" onclick="state._ftFerme={};renderFichiersTaille();return false" style="color:var(--blue)">tout déplier</a>
       <a href="#" onclick="state._ftFerme=Object.fromEntries(state.tranches.map(t=>[t.id,true]));renderFichiersTaille();return false" style="color:var(--blue)">tout replier</a>
     </div>
@@ -12638,27 +12639,33 @@ function _ftIdb(mode, val){
 }
 async function _ftParcourir(dir, chemin, prof, out){
   for await (const [nom, h] of dir.entries()){
-    if(h.kind==='directory'){ if(prof<4) await _ftParcourir(h, chemin.concat(nom), prof+1, out); }
+    if(h.kind==='directory'){ if(prof<7) await _ftParcourir(h, chemin.concat(nom), prof+1, out); }
     else if(/\.bvx$/i.test(nom)){ const f = await h.getFile(); out.push({n:nom, d:new Date(f.lastModified).toISOString(), s:f.size, chemin:chemin.slice()}); }
   }
 }
-async function lireFichiersTaille(){
+async function lireFichiersTaille(autreDossier){
   let fichiers = [];
   if(window.showDirectoryPicker){
-    let racine = await _ftIdb('get');
+    // Pas de confirm() avant : la boîte de dialogue « consomme » le clic et Chrome refuse ensuite
+    // d'ouvrir le sélecteur ou de redonner l'accès (échec silencieux).
+    let racine = autreDossier ? null : await _ftIdb('get');
     if(racine){
-      const reutiliser = confirm(`Relire le dossier « ${racine.name} » ?\n\nOK = relire ce dossier\nAnnuler = choisir un autre dossier`);
-      if(reutiliser){
-        try{ if((await racine.queryPermission({mode:'read'}))!=='granted' && (await racine.requestPermission({mode:'read'}))!=='granted') racine = null; }catch(e){ racine = null; }
-      } else racine = null;
+      try{ if((await racine.queryPermission({mode:'read'}))!=='granted' && (await racine.requestPermission({mode:'read'}))!=='granted') racine = null; }
+      catch(e){ console.warn('Fichiers de taille : accès refusé', e); racine = null; }
     }
     if(!racine){
-      try{ racine = await window.showDirectoryPicker({id:'fichiers_taille', mode:'read'}); }catch(e){ return; }   // annulé
-      _ftIdb('put', racine);
+      try{ racine = await window.showDirectoryPicker({id:'fichiers_taille', mode:'read'}); }
+      catch(e){
+        if(e && e.name==='AbortError') return;   // annulé par l'utilisateur
+        alert('Impossible d\'ouvrir le sélecteur de dossier : '+(e.message||e)+'\n\nCliquez à nouveau sur « 📂 Lire les fichiers de taille ».');
+        return;
+      }
+      await _ftIdb('put', racine);
     }
-    toast('⟳ Lecture des fichiers de taille…');
+    toast('⟳ Lecture de « '+racine.name+' »…');
     try{ await _ftParcourir(racine, [racine.name], 0, fichiers); }
-    catch(e){ alert('Lecture du dossier impossible : '+(e.message||e)); return; }
+    catch(e){ alert('Lecture du dossier « '+racine.name+' » impossible : '+(e.message||e)); return; }
+    if(!fichiers.length){ alert('Aucun fichier .bvx trouvé dans « '+racine.name+' ».\n\nChoisissez le dossier « 1- A FAIRE_HUNDEGGER » (lien « choisir un autre dossier »).'); return; }
   } else {
     // Navigateur sans showDirectoryPicker : sélection classique d'un dossier
     fichiers = await new Promise(res=>{
