@@ -286,6 +286,9 @@ tr.row-parallel>td:first-child{box-shadow:inset 4px 0 0 #E0B400}
 .col-act{position:sticky;right:0;z-index:2;background:var(--surface);box-shadow:-6px 0 8px -6px rgba(0,0,0,.18);padding:2px 6px!important;text-align:center;white-space:nowrap}
 thead .col-act{background:var(--bg);z-index:3}
 .act-in{display:inline-flex;align-items:center;gap:4px}
+/* Colonnes de dates / statut / usinage / besoins resserrées pour laisser de la place au nom de tranche */
+.pp-table th:nth-child(n+4), .pp-table td:nth-child(n+4){padding-left:4px;padding-right:4px}
+.pp-table td:nth-child(n+4) input[type=date]{width:88px!important}
 </style>
 </head>
 <body>
@@ -1677,9 +1680,9 @@ if(_btnRet){ _btnRet.style.display = _nRetirables ? '' : 'none'; _btnRet.textCon
 const _btnRetU = document.getElementById('btn-retirer-undo');
 if(_btnRetU) _btnRetU.style.display = (_retraitUndo[atId] && !IS_READONLY) ? '' : 'none';
 let html=`${state._srvReproj===false?'<div style="margin:0 0 8px;padding:7px 12px;border:1px solid var(--orange);background:var(--orange-bg);color:var(--orange);border-radius:8px;font-size:12px;font-weight:600">⚠ Le script Google (Code.gs) n\'est pas à jour : les dates reprojetées ne seront PAS enregistrées après rechargement.</div>':''}
-<div class="table-wrap"><table><thead><tr>
+<div class="table-wrap"><table class="pp-table"><thead><tr>
 <th style="width:32px">⠿</th>
-<th>Tranche</th><th style="min-width:240px">Commentaire</th><th style="color:var(--text3);font-size:10px">Début</th><th style="font-size:12px;color:var(--green);font-weight:700">Fin prod</th><th style="color:var(--text3);font-size:10px">Dur.</th>
+<th style="min-width:190px">Tranche</th><th style="min-width:240px">Commentaire</th><th style="color:var(--text3);font-size:10px">Début</th><th style="font-size:12px;color:var(--green);font-weight:700">Fin prod</th><th style="color:var(--text3);font-size:10px">Dur.</th>
 <th title="Date CTVX (issue de DATES)">CTVX</th><th title="Date reprojetée : remplace la CTVX comme date de besoin. Vide = identique à la CTVX">Reprojetée</th><th>Statut</th><th title="Fichiers de taille de la tranche dans le plan de charge usinage : Source = planifié (date de sortie prévue), Sauvegarde = usiné. Rouge si la fin d'usinage est après le début.">Usinage</th><th title="Approvisionnements de la tranche (iso, bardage, tôlerie…) — cliquer pour renseigner">Besoins</th>${IS_READONLY?'<th style="width:26px;text-align:center" title="OF terminé">✅</th>':''}
 ${IS_READONLY?'':`<th class="col-act" style="font-size:10px;text-align:center" title="✅ terminé · 🔒 figer le début · ⇉ parallèle · ✎ modifier · ✕ supprimer">Actions</th>`}
 </tr></thead><tbody>`;
@@ -1698,7 +1701,7 @@ ondragleave="this.classList.remove('drag-over')"
 ondrop="dropRow(event,'${atId}',${realIdx});this.classList.remove('drag-over')">
 <td><span class="drag-handle">${q||IS_READONLY?realIdx+1:'⠿'}</span></td>
 <td>
-  <div style="font-size:11px;word-break:break-word;white-space:normal;line-height:1.3;padding:2px 0;user-select:text;cursor:text;display:flex;align-items:flex-start;gap:5px" ondragstart="event.stopPropagation()" onmousedown="event.stopPropagation()">
+  <div style="font-size:11px;word-break:normal;overflow-wrap:anywhere;white-space:normal;line-height:1.3;padding:2px 0;user-select:text;cursor:text;display:flex;align-items:flex-start;gap:5px;min-width:180px" ondragstart="event.stopPropagation()" onmousedown="event.stopPropagation()">
     ${lienDotHtml(t)}
     <span>${esc(t.tranche)}${livreBadgeHtml(t,atId)}</span>
   </div>
@@ -1709,7 +1712,7 @@ ondrop="dropRow(event,'${atId}',${realIdx});this.classList.remove('drag-over')">
 </td>
 <td><input type="date" value="${t.debut}" onchange="updT('${atId}',${realIdx},'debut',this.value)" ${IS_READONLY?'readonly':''} style="width:94px;font-size:10.5px;padding:3px 2px;color:var(--text3)"/>${debutFracLabel}</td>
 <td>
-  <span style="font-family:'DM Mono',monospace;font-size:13px;font-weight:700;padding:3px 8px;border-radius:6px;display:inline-block;
+  <span style="font-family:'DM Mono',monospace;font-size:12px;font-weight:700;padding:2px 5px;border-radius:6px;display:inline-block;white-space:nowrap;
     background:${fin<today()&&!besoinEff(t)?'var(--red-bg)':besoinEff(t)&&fin>besoinEff(t)?'var(--red-bg)':besoinEff(t)&&diffDays(fin,besoinEff(t))<=3?'var(--orange-bg)':'var(--green-bg)'};
     color:${fin<today()&&!besoinEff(t)?'var(--red)':besoinEff(t)&&fin>besoinEff(t)?'var(--red)':besoinEff(t)&&diffDays(fin,besoinEff(t))<=3?'var(--orange)':'var(--green)'}">
     ${fmtDate(fin)}
@@ -1720,7 +1723,7 @@ ondrop="dropRow(event,'${atId}',${realIdx});this.classList.remove('drag-over')">
 <td style="white-space:nowrap"><input type="date" value="${esc(t.reproj||t.besoin||'')}" onchange="onReprojChange('${atId}',${realIdx},this.value)" ${IS_READONLY?'readonly':''} style="width:94px;font-size:10.5px;padding:3px 2px;${reprojActive(t)?'font-weight:700;border-color:var(--orange);background:var(--orange-bg);color:var(--orange)':'color:var(--text3);font-style:italic'}" title="${reprojActive(t)?'Date reprojetée = date de besoin (CTVX d\'origine : '+fmtDate(t.besoin||'')+')':'Identique à la CTVX — saisir une date pour la remplacer'}"/>${(reprojActive(t)&&!IS_READONLY)?`<button onclick="onReprojChange('${atId}',${realIdx},'')" class="btn btn-xs" style="margin-left:3px" title="Revenir à la date CTVX">↺</button>`:''}</td>
 <td>${statusBadge(t,atId,{})}</td>
 <td style="white-space:nowrap">${celluleUsinage(t)}</td>
-<td style="min-width:120px;max-width:260px;white-space:normal">${celluleBesoins(t)}</td>
+<td style="min-width:110px;max-width:200px;white-space:normal">${celluleBesoins(t)}</td>
 ${IS_READONLY?`<td style="text-align:center"><span style="font-size:13px;opacity:${t.termine?1:.15}" title="${t.termine?'OF terminé':'Non terminé'}">✅</span></td>`:''}
 ${IS_READONLY?'':`
 <td class="col-act"><span class="act-in"><button onclick="toggleTermine('${atId}',${realIdx})" title="${t.termine?'OF terminé — cliquer pour annuler':'Marquer cet OF comme terminé'}" style="border:none;background:none;cursor:pointer;font-size:13px;padding:0;opacity:${t.termine?1:.25}">✅</button>
