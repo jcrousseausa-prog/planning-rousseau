@@ -9482,7 +9482,12 @@ function etatBesoin(v){
 function besoinsResumeHtml(tr){
   const b = besoinsDe(tr);
   const cles = Object.keys(b).filter(k=>BESOINS_ETATS[etatBesoin(b[k]).e]);
-  if(!cles.length) return '<span style="color:var(--text3);font-size:11px;border:1px dashed var(--border2);border-radius:5px;padding:1px 6px">+ renseigner</span>';
+  // « Non concerné » est une réponse explicite (valeur 'nc') ; un besoin sans réponse reste « à renseigner »
+  const nc = Object.keys(b).filter(k=>etatBesoin(b[k]).e==='nc');
+  const aRenseigner = BESOINS_TYPES.filter(t=>!(t in b));
+  if(!cles.length && !nc.length) return '<span style="color:var(--text3);font-size:11px;border:1px dashed var(--border2);border-radius:5px;padding:1px 6px">+ renseigner</span>';
+  const pied = (nc.length ? `<span title="Non concerné : ${esc(nc.join(', '))}" style="display:inline-block;margin:1px 2px 1px 0;font-size:9.5px;color:var(--text3);border:1px solid var(--border);border-radius:4px;padding:1px 5px;white-space:nowrap">⊘ ${nc.length} non concerné${nc.length>1?'s':''}</span>` : '')
+    + (aRenseigner.length ? `<span title="Pas encore renseigné : ${esc(aRenseigner.join(', '))}" style="display:inline-block;margin:1px 2px 1px 0;font-size:9.5px;color:var(--orange);border:1px dashed var(--orange-border,#f3c38b);border-radius:4px;padding:1px 5px;white-space:nowrap">${aRenseigner.length} à renseigner</span>` : '');
   return cles.map(k=>{
     const st = etatBesoin(b[k]), e = BESOINS_ETATS[st.e];
     const rouge = st.retard ? 'background:var(--red-bg);color:var(--red);border:1px solid var(--red-border)' : `background:${e.bg};color:${e.c};border:1px solid ${e.bd}`;
@@ -9490,7 +9495,7 @@ function besoinsResumeHtml(tr){
     const chip = `<span title="${esc(k)} : ${st.retard?'livraison en retard':e.l}${st.info?' — '+esc(st.info):''}${com?' — 💬 '+esc(com):''}" style="display:inline-block;margin:1px 2px 1px 0;font-size:9.5px;font-weight:600;${rouge};border-radius:4px;padding:1px 5px;white-space:nowrap">${st.retard?'⚠':e.i} ${esc(k.split(' ')[0])}${_besoinObj(b[k]).lien?' 🔗':''}</span>`;
     const info = com || (st.e!=='couvert' && st.info && _besoinObj(b[k]).lien && _besoinObj(b[k]).lien.t==='cde' ? st.info : '');
     return info ? `<div style="display:flex;align-items:center;gap:4px;margin:1px 0">${chip}<span style="font-size:9.5px;color:var(--text2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:140px" title="${esc(info)}">${esc(info)}</span></div>` : chip;
-  }).join('');
+  }).join('') + pied;
 }
 async function openBesoinsMenu(trId, e){
   document.querySelectorAll('.statut-menu').forEach(m=>m.remove());
@@ -9530,7 +9535,7 @@ async function openBesoinsMenu(trId, e){
     ${types.map(t=>{ const o=_besoinObj(b[t]); return `<div style="display:flex;align-items:center;gap:6px;margin:3px 0" data-ligne="${esc(t)}">
       <span style="width:110px;flex-shrink:0">${esc(t)}</span>
       <select data-etat style="font-size:12px;padding:3px 4px;border:1px solid var(--border);border-radius:6px;width:130px;flex-shrink:0">
-        <option value="">— non concerné</option>${Object.entries(BESOINS_ETATS).map(([k,v])=>`<option value="${k}" ${o.e===k?'selected':''}>${v.i} ${v.l}</option>`).join('')}
+        <option value="">— à renseigner —</option><option value="nc" ${o.e==='nc'?'selected':''}>⊘ Non concerné</option>${Object.entries(BESOINS_ETATS).map(([k,v])=>`<option value="${k}" ${o.e===k?'selected':''}>${v.i} ${v.l}</option>`).join('')}
       </select>
       <input data-lien list="besoin-choix" value="${esc(texteLien(o.lien))}" placeholder="🔗 article std ou n° de commande…" style="flex:1;min-width:0;font-size:11.5px;padding:3px 6px;border:1px solid var(--border);border-radius:6px"/>
       <input data-com value="${esc(o.c||'')}" placeholder="💬 commentaire (cde, livraison prévue…)" style="width:210px;flex-shrink:0;font-size:11.5px;padding:3px 6px;border:1px solid var(--border);border-radius:6px"/>
@@ -9564,7 +9569,7 @@ function exportPlanningGlobalCSV(){
   let csv = 'Date clé;Type date clé;Statut usinage;Chantier;Tranche;Ateliers à faire;Ateliers terminés;Début atelier;Fin prod;Date CTVX;Marge (j);Statut;Statut taille;Besoins;OF terminés;OF total\n';
   (window._pgRows||[]).forEach(r=>{
     const u = statutUsinageFichiers(r.fichiers);
-    csv += [r.dateCle||'', r.typeCle, r.fichiers.length ? `${u.us}/${u.n} usinés, ${u.pl} planifiés (fin ${u.finPrevue||'?'}), ${u.np} non planifiés` : 'pas de fichier', r.ch.nom, r.tr.nom, r.ateliersPlanifies.join(' '), r.ateliersFinis.join(' '), r.dateDebut||'', r.dateFinProd||'', r.dateCTVX||'', r.marge===null?'':r.marge, r.statutCTVX, (TAILLE_ETATS[r.etatTaille.etat]||{}).court||'', Object.entries(besoinsDe(r.tr)).map(([k,v])=>{ const st=etatBesoin(v), c=_besoinObj(v).c; return k+' : '+((BESOINS_ETATS[st.e]||{}).l||'')+(st.info?' ('+st.info+')':'')+(c?' — '+c:''); }).join(' / '), r.nbOfsFinis, r.nbOfs].map(c).join(';')+'\n';
+    csv += [r.dateCle||'', r.typeCle, r.fichiers.length ? `${u.us}/${u.n} usinés, ${u.pl} planifiés (fin ${u.finPrevue||'?'}), ${u.np} non planifiés` : 'pas de fichier', r.ch.nom, r.tr.nom, r.ateliersPlanifies.join(' '), r.ateliersFinis.join(' '), r.dateDebut||'', r.dateFinProd||'', r.dateCTVX||'', r.marge===null?'':r.marge, r.statutCTVX, (TAILLE_ETATS[r.etatTaille.etat]||{}).court||'', Object.entries(besoinsDe(r.tr)).map(([k,v])=>{ const st=etatBesoin(v), c=_besoinObj(v).c; return k+' : '+(st.e==='nc'?'Non concerné':((BESOINS_ETATS[st.e]||{}).l||''))+(st.info?' ('+st.info+')':'')+(c?' — '+c:''); }).join(' / '), r.nbOfsFinis, r.nbOfs].map(c).join(';')+'\n';
   });
   const blob=new Blob(['\uFEFF'+csv],{type:'text/csv;charset=utf-8'});
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);
