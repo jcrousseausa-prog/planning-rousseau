@@ -2547,7 +2547,8 @@ async function loadFromSheets(opts) {
       loadFermetures();
       setTimeout(()=>{ try{ if(state._datesErpOk){ _creationDATESTentatives = 0; creerTranchesDepuisDATES(); } }catch(e){} }, 1500);
       if(!_dossiersSyncLance){ _dossiersSyncLance=true; setTimeout(syncDossiersQuotidienne, 6000); }   // une fois par jour pour tout le monde
-      if(!_finUsinageLance){ _finUsinageLance=true; syncFinUsinageAuto(); }   // une seule fois au démarrage (ensuite : toutes les 15 min), pas à chaque rechargement
+      if(!_finUsinageLance){ _finUsinageLance=true; syncFinUsinageAuto(); }
+      try{ demarrerFichiersTailleAuto(); }catch(e){}   // relit le dossier S: mémorisé (ouverture + toutes les 30 min)   // une seule fois au démarrage (ensuite : toutes les 15 min), pas à chaque rechargement
       saveLS();
       _sheetsLoaded = true;
       _majBase();   // photo de base prise tout de suite, avant tout await
@@ -12603,7 +12604,7 @@ function _renderFichiersTaille(){
       <span style="color:var(--green)"><b>${nbPhAvec}</b> avec fichiers</span><span style="color:var(--orange)"><b>${nbPh-nbPhAvec}</b> sans fichier</span>
       <span><b>${nbFichiers}</b> fichier(s) .bvx</span>
       <span style="flex:1"></span>
-      ${rapport ? `<span style="color:var(--text3)">Dernière lecture sur ce poste : ${esc(fmt(rapport.t))} — ${rapport.total} fichier(s) lu(s)${rapport.nonRattaches.length?`, <a href="#" onclick="revoirRapportFichiersTaille();return false" style="color:var(--orange);font-weight:700">${rapport.nonRattaches.length} non rattaché(s)</a>`:''}</span>` : '<span style="color:var(--text3)">Aucune lecture faite sur ce poste : cliquez sur « 📂 Lire les fichiers de taille »</span>'}
+      ${rapport ? `<span style="color:var(--text3)">Dernière lecture sur ce poste : ${esc(fmt(rapport.t))} — ${rapport.total} fichier(s) lu(s)${rapport.nonRattaches.length?`, <a href="#" onclick="revoirRapportFichiersTaille();return false" style="color:var(--orange);font-weight:700">${rapport.nonRattaches.length} non rattaché(s)</a>`:''}</span>` : '<span style="color:var(--text3)">Aucune lecture faite sur ce poste : cliquez une fois sur « 📂 Lire les fichiers de taille » (ensuite la relecture est automatique)</span>'}
       <a href="#" onclick="chargerPlanUsinage(true).then(_rendreSiActif);return false" style="color:var(--blue)" title="Relire les onglets Source et Sauvegarde du plan de charge usinage">↻ plan de charge</a>
       <a href="#" onclick="state._ftFerme={};renderFichiersTaille();return false" style="color:var(--blue)">tout déplier</a>
       <a href="#" onclick="state._ftFerme=Object.fromEntries(state.tranches.map(t=>[t.id,true]));renderFichiersTaille();return false" style="color:var(--blue)">tout replier</a>
@@ -12671,7 +12672,7 @@ async function lireFichiersTaille(){
 }
 // Rattache chaque fichier à une phase : chantier = dossier dont le nom correspond à un chantier de l'ERP,
 // phase = dossier « Ph112 - … » le plus proche, sinon le jeton « _PH112_ » du nom de fichier.
-function appliquerFichiersTaille(fichiers){
+function appliquerFichiersTaille(fichiers, silencieux){
   const cle = v => String(v||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toUpperCase().replace(/[^A-Z0-9]+/g,' ').trim();
   const chantiers = state.chantiers.map(c=>({c, k:cle(c.nom)})).filter(x=>x.k);
   const chantierDe = chemin => {
@@ -12685,8 +12686,8 @@ function appliquerFichiersTaille(fichiers){
     return [];
   };
   const numDe = f => {
-    for(let i=f.chemin.length-1;i>=0;i--){ const m = String(f.chemin[i]).match(/^\s*ph(?:ase)?\s*0*(\d+[a-z]?)\b/i); if(m) return m[1]; }
-    const m = String(f.n).match(/(?:^|[_\s-])ph\s*0*(\d+[a-z]?)(?=[_\s.-])/i); return m ? m[1] : '';
+    for(let i=f.chemin.length-1;i>=0;i--){ const m = String(f.chemin[i]).match(/^\s*ph(?:ase)?\s*[-_.]?\s*[(\[]?\s*0*(\d+[a-z]?)\b/i); if(m) return m[1]; }
+    const m = String(f.n).match(/(?:^|[_\s-])ph(?:ase)?\s*[(\[]?\s*0*(\d+[a-z]?)(?=[_\s.)\]-])/i); return m ? m[1] : '';
   };
   const parPhase = new Map(), nonRattaches = [];
   fichiers.forEach(f=>{
@@ -12715,7 +12716,61 @@ function appliquerFichiersTaille(fichiers){
   renderSuiviProd();
   if(document.getElementById('screen-fichiers-taille')?.classList.contains('active')) renderFichiersTaille();
   const serveurAJour = !state.phases.length || state.phases.some(p=>'fichiers_taille' in p);
-  _ftRapport({total:fichiers.length, phases:parPhase.size, majListes, nouveauxDispo, nouveauxFichiers, nonRattaches, serveurAJour});
+  const rapport = {total:fichiers.length, phases:parPhase.size, majListes, nouveauxDispo, nouveauxFichiers, nonRattaches, serveurAJour};
+  if(silencieux){
+    try{ localStorage.setItem('erp_ft_dernier_rapport', JSON.stringify({...rapport, t:new Date().toISOString(), nonRattaches:nonRattaches.map(x=>({f:{c:x.f.c}, raison:x.raison}))})); }catch(e){}
+    if(nouveauxFichiers || nouveauxDispo) toast(`📂 Fichiers de taille actualisés : ${nouveauxFichiers} nouveau(x) fichier(s)${nouveauxDispo?', '+nouveauxDispo+' phase(s) en Dispo':''}`);
+    return rapport;
+  }
+  _ftRapport(rapport);
+  return rapport;
+}
+// ── Actualisation automatique des fichiers de taille ──────────────────────────────
+// Le navigateur ne peut pas lire le serveur S: tout seul : il faut que le dossier ait été choisi une fois
+// sur ce poste (bouton « 📂 Lire les fichiers de taille »). Ensuite, à chaque ouverture de l'ERP puis toutes
+// les 30 min, le dossier mémorisé est relu sans rien demander si Chrome a gardé l'autorisation
+// (« Autoriser à chaque visite »). Sinon, un bouton « Actualiser » (1 clic) est proposé.
+const FT_AUTO_MIN = 30;
+let _ftAutoLance = false, _ftAutoEnCours = false;
+async function _ftRacineAutorisee(demander){
+  if(!window.showDirectoryPicker) return null;
+  const racine = await _ftIdb('get'); if(!racine) return null;
+  try{
+    let p = await racine.queryPermission({mode:'read'});
+    if(p!=='granted' && demander) p = await racine.requestPermission({mode:'read'});
+    return p==='granted' ? racine : (demander ? null : 'prompt');
+  }catch(e){ return null; }
+}
+async function _ftRelireSilencieux(racine){
+  if(_ftAutoEnCours) return; _ftAutoEnCours = true;
+  try{ const fichiers = []; await _ftParcourir(racine, [racine.name], 0, fichiers); if(fichiers.length) appliquerFichiersTaille(fichiers, true); }
+  catch(e){ console.warn('Fichiers de taille (auto) :', e); }
+  finally{ _ftAutoEnCours = false; }
+}
+async function actualiserFichiersTailleAuto(){
+  if(typeof canEdit==='function' && !canEdit('planning')) return;
+  const r = await _ftRacineAutorisee(false);
+  if(!r) return;                                   // jamais choisi sur ce poste / navigateur incompatible
+  if(r==='prompt'){ _ftBoutonActualiser(); return; }
+  document.getElementById('ft-auto-btn')?.remove();
+  await _ftRelireSilencieux(r);
+}
+function _ftBoutonActualiser(){
+  if(document.getElementById('ft-auto-btn')) return;
+  const b = document.createElement('div'); b.id = 'ft-auto-btn';
+  b.style.cssText = 'position:fixed;left:16px;bottom:16px;z-index:500;display:flex;gap:6px;align-items:center;background:var(--surface);border:1px solid var(--border2);border-radius:10px;padding:6px 8px 6px 12px;box-shadow:0 4px 14px rgba(0,0,0,.12);font-size:12px';
+  b.innerHTML = `<span>📂 Fichiers de taille à actualiser</span><button class="btn btn-sm btn-primary" id="ft-auto-ok">Actualiser</button><button class="btn btn-sm" title="Plus tard" onclick="this.parentNode.remove()">✕</button>`;
+  document.body.appendChild(b);
+  b.querySelector('#ft-auto-ok').onclick = async ()=>{
+    const racine = await _ftRacineAutorisee(true);    // clic = geste utilisateur : Chrome peut redemander l'accès
+    b.remove();
+    if(racine){ toast('⟳ Lecture des fichiers de taille…'); await _ftRelireSilencieux(racine); toast('✓ Fichiers de taille à jour'); }
+  };
+}
+function demarrerFichiersTailleAuto(){
+  if(_ftAutoLance) return; _ftAutoLance = true;
+  setTimeout(actualiserFichiersTailleAuto, 8000);
+  setInterval(actualiserFichiersTailleAuto, FT_AUTO_MIN*60*1000);
 }
 function _ftRapport(r){
   try{ localStorage.setItem('erp_ft_dernier_rapport', JSON.stringify({...r, t:new Date().toISOString(), nonRattaches:r.nonRattaches.map(x=>({f:{c:x.f.c}, raison:x.raison}))})); }catch(e){}
