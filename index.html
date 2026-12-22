@@ -1675,11 +1675,11 @@ if(_btnRetU) _btnRetU.style.display = (_retraitUndo[atId] && !IS_READONLY) ? '' 
 let html=`${state._srvReproj===false?'<div style="margin:0 0 8px;padding:7px 12px;border:1px solid var(--orange);background:var(--orange-bg);color:var(--orange);border-radius:8px;font-size:12px;font-weight:600">⚠ Le script Google (Code.gs) n\'est pas à jour : les dates reprojetées ne seront PAS enregistrées après rechargement.</div>':''}
 <div class="table-wrap"><table><thead><tr>
 <th style="width:32px">⠿</th>
-<th>Tranche</th><th>Commentaire</th><th style="color:var(--text3);font-size:10px">Début</th><th style="font-size:12px;color:var(--green);font-weight:700">Fin prod</th><th style="color:var(--text3);font-size:10px">Dur.</th>
-<th title="Date CTVX (issue de DATES)">CTVX</th><th title="Date reprojetée : remplace la CTVX comme date de besoin. Vide = identique à la CTVX">Reprojetée</th><th>Statut</th><th title="Fichiers de taille de la tranche dans le plan de charge usinage : Source = planifié (date de sortie prévue), Sauvegarde = usiné. Rouge si la fin d'usinage est après le début.">Usinage</th><th title="Approvisionnements de la tranche (iso, bardage, tôlerie…) — cliquer pour renseigner">Besoins</th><th style="width:32px;text-align:center" title="Marquer terminé — retire la ligne du planning">✅</th>
-${IS_READONLY?'':`<th style="width:24px;text-align:center;font-size:10px" title="Figer début">🔒D</th><th style="width:24px;text-align:center;font-size:10px" title="Figer fin">🔒F</th><th style="width:24px;text-align:center;font-size:10px" title="Parallèle">⇉</th><th style="width:60px"></th>`}
+<th>Tranche</th><th style="min-width:240px">Commentaire</th><th style="color:var(--text3);font-size:10px">Début</th><th style="font-size:12px;color:var(--green);font-weight:700">Fin prod</th><th style="color:var(--text3);font-size:10px">Dur.</th>
+<th title="Date CTVX (issue de DATES)">CTVX</th><th title="Date reprojetée : remplace la CTVX comme date de besoin. Vide = identique à la CTVX">Reprojetée</th><th>Statut</th><th title="Fichiers de taille de la tranche dans le plan de charge usinage : Source = planifié (date de sortie prévue), Sauvegarde = usiné. Rouge si la fin d'usinage est après le début.">Usinage</th><th title="Approvisionnements de la tranche (iso, bardage, tôlerie…) — cliquer pour renseigner">Besoins</th>${IS_READONLY?'<th style="width:26px;text-align:center" title="OF terminé">✅</th>':''}
+${IS_READONLY?'':`<th style="width:22px;text-align:center;font-size:10px;padding:4px 1px" title="Marquer terminé — retire la ligne du planning">✅</th><th style="width:20px;text-align:center;font-size:9px;padding:4px 1px" title="Figer le début">🔒</th><th style="width:20px;text-align:center;font-size:10px;padding:4px 1px" title="Parallèle">⇉</th><th style="width:44px"></th>`}
 </tr></thead><tbody>`;
-if(!rows.length) html+=`<tr><td colspan="15" class="empty-state">${q?`Aucun résultat pour "${esc(q)}"`:IS_READONLY?'Aucune tranche planifiée.':'Aucune tranche — cliquez sur "+ OF".'}</td></tr>`;
+if(!rows.length) html+=`<tr><td colspan="16" class="empty-state">${q?`Aucun résultat pour "${esc(q)}"`:IS_READONLY?'Aucune tranche planifiée.':'Aucune tranche — cliquez sur "+ OF".'}</td></tr>`;
 rows.forEach((realIdx)=>{
 const t = tr[realIdx];
 const finP=finPos(t,atId);
@@ -1701,9 +1701,9 @@ ondrop="dropRow(event,'${atId}',${realIdx});this.classList.remove('drag-over')">
 </td>
 <td>
   ${(t.phases&&t.phases.length&&t.phases.some(p=>p.trim()))?`<div style="display:flex;gap:3px;flex-wrap:wrap;margin-bottom:2px">${t.phases.filter(p=>p.trim()).map(p=>`<span style="background:var(--blue-bg);color:var(--blue);border:1px solid var(--blue-border);border-radius:4px;padding:1px 5px;font-size:10px;font-weight:600">${esc(p.trim())}</span>`).join('')}</div>`:''}
-  <input type="text" value="${esc(t.comment||'')}" onchange="updT('${atId}',${realIdx},'comment',this.value)" ${IS_READONLY?'readonly style="background:transparent;border-color:transparent"':''}/>
+  <input type="text" value="${esc(t.comment||'')}" title="${esc(t.comment||'')}" onchange="updT('${atId}',${realIdx},'comment',this.value)" style="width:100%;min-width:220px;font-size:11.5px;${IS_READONLY?'background:transparent;border-color:transparent':''}" ${IS_READONLY?'readonly':''}/>
 </td>
-<td><input type="date" value="${t.debut}" onchange="updT('${atId}',${realIdx},'debut',this.value)" ${IS_READONLY?'readonly':''} style="width:110px;font-size:11px;color:var(--text3)"/>${debutFracLabel}</td>
+<td><input type="date" value="${t.debut}" onchange="updT('${atId}',${realIdx},'debut',this.value)" ${IS_READONLY?'readonly':''} style="width:94px;font-size:10.5px;padding:3px 2px;color:var(--text3)"/>${debutFracLabel}</td>
 <td>
   <span style="font-family:'DM Mono',monospace;font-size:13px;font-weight:700;padding:3px 8px;border-radius:6px;display:inline-block;
     background:${fin<today()&&!besoinEff(t)?'var(--red-bg)':besoinEff(t)&&fin>besoinEff(t)?'var(--red-bg)':besoinEff(t)&&diffDays(fin,besoinEff(t))<=3?'var(--orange-bg)':'var(--green-bg)'};
@@ -1711,27 +1711,20 @@ ondrop="dropRow(event,'${atId}',${realIdx});this.classList.remove('drag-over')">
     ${fmtDate(fin)}
   </span>${finFracLabel}
 </td>
-<td><input type="number" value="${t.duree}" min="0.1" step="0.1" onchange="updT('${atId}',${realIdx},'duree',roundTenth(+this.value||0.1))" ${IS_READONLY?'readonly':''} style="width:52px;font-size:11px;color:var(--text3)"/></td>
-<td><input type="date" value="${t.besoin||''}" onchange="updT('${atId}',${realIdx},'besoin',this.value)" ${IS_READONLY?'readonly':''} style="width:110px;font-size:11px;${reprojActive(t)?'opacity:.5;text-decoration:line-through':''}${(!t.besoin && !t.termine)?';border-color:var(--orange)':''}" title="${esc(reprojActive(t)?'CTVX remplacée par la date reprojetée':(t.besoin?'Date CTVX':ctvxPourquoi(t)))}"/></td>
-<td style="white-space:nowrap"><input type="date" value="${esc(t.reproj||t.besoin||'')}" onchange="onReprojChange('${atId}',${realIdx},this.value)" ${IS_READONLY?'readonly':''} style="width:110px;font-size:11px;${reprojActive(t)?'font-weight:700;border-color:var(--orange);background:var(--orange-bg);color:var(--orange)':'color:var(--text3);font-style:italic'}" title="${reprojActive(t)?'Date reprojetée = date de besoin (CTVX d\'origine : '+fmtDate(t.besoin||'')+')':'Identique à la CTVX — saisir une date pour la remplacer'}"/>${(reprojActive(t)&&!IS_READONLY)?`<button onclick="onReprojChange('${atId}',${realIdx},'')" class="btn btn-xs" style="margin-left:3px" title="Revenir à la date CTVX">↺</button>`:''}</td>
+<td><input type="number" value="${t.duree}" min="0.1" step="0.1" onchange="updT('${atId}',${realIdx},'duree',roundTenth(+this.value||0.1))" ${IS_READONLY?'readonly':''} style="width:42px;font-size:10.5px;padding:3px 2px;color:var(--text3)"/></td>
+<td><input type="date" value="${t.besoin||''}" onchange="updT('${atId}',${realIdx},'besoin',this.value)" ${IS_READONLY?'readonly':''} style="width:94px;font-size:10.5px;padding:3px 2px;${reprojActive(t)?'opacity:.5;text-decoration:line-through':''}${(!t.besoin && !t.termine)?';border-color:var(--orange)':''}" title="${esc(reprojActive(t)?'CTVX remplacée par la date reprojetée':(t.besoin?'Date CTVX':ctvxPourquoi(t)))}"/></td>
+<td style="white-space:nowrap"><input type="date" value="${esc(t.reproj||t.besoin||'')}" onchange="onReprojChange('${atId}',${realIdx},this.value)" ${IS_READONLY?'readonly':''} style="width:94px;font-size:10.5px;padding:3px 2px;${reprojActive(t)?'font-weight:700;border-color:var(--orange);background:var(--orange-bg);color:var(--orange)':'color:var(--text3);font-style:italic'}" title="${reprojActive(t)?'Date reprojetée = date de besoin (CTVX d\'origine : '+fmtDate(t.besoin||'')+')':'Identique à la CTVX — saisir une date pour la remplacer'}"/>${(reprojActive(t)&&!IS_READONLY)?`<button onclick="onReprojChange('${atId}',${realIdx},'')" class="btn btn-xs" style="margin-left:3px" title="Revenir à la date CTVX">↺</button>`:''}</td>
 <td>${statusBadge(t,atId,{})}</td>
 <td style="white-space:nowrap">${celluleUsinage(t)}</td>
 <td style="min-width:120px">${celluleBesoins(t)}</td>
-<td style="text-align:center"><span style="font-size:16px;opacity:${t.termine?1:.15}" title="${t.termine?'OF terminé':'Non terminé'}">✅</span></td>
+${IS_READONLY?`<td style="text-align:center"><span style="font-size:13px;opacity:${t.termine?1:.15}" title="${t.termine?'OF terminé':'Non terminé'}">✅</span></td>`:''}
 ${IS_READONLY?'':`
-<td style="text-align:center;padding:2px"><button onclick="toggleFlag('${atId}',${realIdx},'lockDebut')" style="border:none;background:none;cursor:pointer;font-size:12px;opacity:${t.lockDebut?1:.25}" title="Figer début">🔒</button></td>
-<td style="text-align:center;padding:2px"><button onclick="toggleFlag('${atId}',${realIdx},'lockFin')" style="border:none;background:none;cursor:pointer;font-size:12px;opacity:${t.lockFin?1:.25}" title="Figer fin">🔒</button></td>
-<td style="text-align:center;padding:2px"><button onclick="toggleFlag('${atId}',${realIdx},'parallel')" style="border:${t.parallel?'1px solid #E0B400':'none'};background:${t.parallel?'#FFD84D':'none'};border-radius:5px;cursor:pointer;font-size:12px;font-weight:${t.parallel?700:400};opacity:${t.parallel?1:.25}" title="${t.parallel?'En parallèle — cliquer pour désactiver':'Parallèle'}">⇉</button></td>
-<td style="text-align:center">
-<button onclick="toggleTermine('${atId}',${realIdx})" title="${t.termine?'OF terminé — cliquer pour annuler':'Marquer cet OF comme terminé'}"
-  style="border:none;background:none;cursor:pointer;font-size:18px;opacity:${t.termine?1:.25};transition:opacity .2s">
-  ✅
-</button>
-</td>
-
-<td style="text-align:center;padding:2px;white-space:nowrap">
-<button class="btn btn-xs" onclick="openEditModal('${atId}',${realIdx})" title="Modifier">✎</button>
-<button class="btn btn-xs btn-danger" onclick="removeTranche('${atId}','${t._dbId||t.id}')" title="Supprimer">✕</button>
+<td style="text-align:center;padding:1px"><button onclick="toggleTermine('${atId}',${realIdx})" title="${t.termine?'OF terminé — cliquer pour annuler':'Marquer cet OF comme terminé'}" style="border:none;background:none;cursor:pointer;font-size:13px;padding:0;opacity:${t.termine?1:.25}">✅</button></td>
+<td style="text-align:center;padding:1px"><button onclick="toggleFlag('${atId}',${realIdx},'lockDebut')" style="border:none;background:none;cursor:pointer;font-size:10px;padding:0;opacity:${t.lockDebut?1:.25}" title="Figer le début">🔒</button>${t.lockFin?`<button onclick="toggleFlag('${atId}',${realIdx},'lockFin')" style="border:none;background:none;cursor:pointer;font-size:8px;padding:0;color:var(--orange);font-weight:700" title="Fin figée (ancien réglage) — cliquer pour libérer">F</button>`:''}</td>
+<td style="text-align:center;padding:1px"><button onclick="toggleFlag('${atId}',${realIdx},'parallel')" style="border:${t.parallel?'1px solid #E0B400':'none'};background:${t.parallel?'#FFD84D':'none'};border-radius:5px;cursor:pointer;font-size:11px;padding:0 2px;font-weight:${t.parallel?700:400};opacity:${t.parallel?1:.25}" title="${t.parallel?'En parallèle — cliquer pour désactiver':'Parallèle'}">⇉</button></td>
+<td style="text-align:center;padding:1px;white-space:nowrap">
+<button class="btn btn-xs" style="padding:1px 4px;font-size:10px" onclick="openEditModal('${atId}',${realIdx})" title="Modifier">✎</button>
+<button class="btn btn-xs btn-danger" style="padding:1px 4px;font-size:10px" onclick="removeTranche('${atId}','${t._dbId||t.id}')" title="Supprimer">✕</button>
 </td>`}
 </tr>`;
 });
