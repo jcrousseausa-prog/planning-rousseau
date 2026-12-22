@@ -9510,7 +9510,7 @@ async function openBesoinsMenu(trId, e){
   document.body.appendChild(menu);
   const placer = ()=>{ const mh=menu.offsetHeight, mw=menu.offsetWidth; menu.style.top=Math.max(8,Math.min(rect.bottom+4,window.innerHeight-mh-8))+'px'; menu.style.left=Math.max(8,Math.min(rect.left,window.innerWidth-mw-8))+'px'; };
   placer();
-  setTimeout(()=>document.addEventListener('click', function f(){ menu.remove(); document.removeEventListener('click', f); }), 0);
+  setTimeout(()=>document.addEventListener('click', function f(){ try{ menu._flush && menu._flush(); }catch(e){} menu.remove(); document.removeEventListener('click', f); }), 0);
   const ref = await chargerRefBesoins();
   if(!menu.isConnected) return;
 
@@ -9542,25 +9542,51 @@ async function openBesoinsMenu(trId, e){
     </div>`; }).join('')}
     </div>
     <div style="display:flex;gap:6px;margin-top:8px"><input id="besoin-autre" placeholder="Autre besoin…" style="flex:1;font-size:12px;padding:4px 6px;border:1px solid var(--border);border-radius:6px"/>
-      <button class="btn btn-sm" id="besoin-ok">Enregistrer</button></div>`;
+      <span id="besoin-etat" style="font-size:11px;color:var(--text3);white-space:nowrap;align-self:center">✓ enregistrement automatique</span>
+      <button class="btn btn-sm" id="besoin-fermer">Fermer</button></div>`;
   placer();
   // Un lien choisi rend le besoin « concerné » automatiquement
   menu.querySelectorAll('input[data-lien]').forEach(inp=>inp.onchange=()=>{ const sel=inp.parentNode.querySelector('select[data-etat]'); const l=choix.get(inp.value.trim()); if(l && !sel.value) sel.value = l.t==='std'?'couvert':'commande'; });
-  menu.querySelector('#besoin-ok').onclick = ()=>{
-    const nb = {}, inconnus = [];
+  // Enregistrement AUTOMATIQUE : chaque choix est enregistré (≈ 0,7 s après la saisie, et à la fermeture du menu)
+  const etatMsg = (t, c) => { const el = menu.querySelector('#besoin-etat'); if(el){ el.textContent = t; el.style.color = c; } };
+  let _tim = null, _derniere = tr.besoins || '';
+  const collecter = () => {
+    const nb = {};
     menu.querySelectorAll('[data-ligne]').forEach(div=>{
-      const t = div.dataset.ligne, etat = div.querySelector('select[data-etat]').value, txt = div.querySelector('input[data-lien]').value.trim(), com = div.querySelector('input[data-com]').value.trim();
+      const t = div.dataset.ligne, etat = div.querySelector('select[data-etat]').value, inp = div.querySelector('input[data-lien]'), txt = inp.value.trim(), com = div.querySelector('input[data-com]').value.trim();
       const ancien = _besoinObj(b[t]).lien;
       const lien = !txt ? null : (choix.get(txt) || (ancien && txt===texteLien(ancien) ? ancien : null));
-      if(txt && !lien) inconnus.push(t+' : « '+txt+' »');
+      inp.style.borderColor = (txt && !lien) ? 'var(--red)' : 'var(--border)';
+      inp.title = (txt && !lien) ? 'Lien non reconnu : choisissez dans la liste proposée (non enregistré)' : '';
       if(!etat && !lien && !com) return;
       nb[t] = (lien || com) ? Object.assign({e:etat||(lien?'commande':'a_commander')}, lien?{lien}:{}, com?{c:com}:{}) : etat;
     });
-    if(inconnus.length && !confirm('Lien non reconnu (choisir dans la liste proposée) :\n'+inconnus.join('\n')+'\n\nEnregistrer sans ces liens ?')) return;
-    const autre = menu.querySelector('#besoin-autre').value.trim(); if(autre && !nb[autre]) nb[autre] = 'a_commander';
-    tr.besoins = Object.keys(nb).length ? JSON.stringify(nb) : '';
-    menu.remove(); scheduleSave(); renderPlanningGlobal(); toast('Besoins de la tranche enregistrés');
+    return Object.keys(nb).length ? JSON.stringify(nb) : '';
   };
+  const sauver = () => {
+    clearTimeout(_tim); _tim = null;
+    const val = collecter();
+    if(val === _derniere) return;
+    _derniere = val;
+    tr.besoins = val; scheduleSave(); renderPlanningGlobal(); etatMsg('✓ enregistré', 'var(--green)');
+  };
+  const planifier = () => { clearTimeout(_tim); etatMsg('… modification', 'var(--text3)'); _tim = setTimeout(sauver, 700); };
+  menu._flush = () => { if(_tim && !menu._ferme) sauver(); };
+  menu.addEventListener('change', e=>{ if(e.target.id!=='besoin-autre') planifier(); });
+  menu.addEventListener('input', e=>{ if(e.target.matches('input[data-com]')) planifier(); });
+  // « Autre besoin » : ajouté dès la touche Entrée (ou en quittant le champ), puis le menu se réaffiche avec la nouvelle ligne
+  const autreInp = menu.querySelector('#besoin-autre');
+  const ajouterAutre = () => {
+    const nom = autreInp.value.trim(); if(!nom || menu._ferme) return;
+    menu._ferme = true; clearTimeout(_tim); _tim = null;     // plus aucun enregistrement depuis ce menu (il va être réaffiché)
+    const nb = JSON.parse(collecter() || '{}'); if(!(nom in nb)) nb[nom] = 'a_commander';
+    const val = JSON.stringify(nb);
+    if(val !== _derniere){ _derniere = val; tr.besoins = val; scheduleSave(); renderPlanningGlobal(); }
+    menu.remove(); openBesoinsMenu(trId, {currentTarget:{getBoundingClientRect:()=>rect}});
+  };
+  autreInp.addEventListener('keydown', e=>{ if(e.key==='Enter'){ e.preventDefault(); ajouterAutre(); } });
+  autreInp.addEventListener('change', ajouterAutre);
+  menu.querySelector('#besoin-fermer').onclick = () => { menu._flush(); menu.remove(); };
 }
 function exportPlanningGlobalCSV(){
   // Mêmes lignes et mêmes calculs que le tableau affiché (filtres compris)
