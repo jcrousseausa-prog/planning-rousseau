@@ -1714,6 +1714,7 @@ function quickStatutTranche(id, newStatut, e){
   } else {
     t.statut_erp = newStatut;
   }
+  t.rouverte = (newStatut==='planifie'||newStatut==='en_cours') ? today : '';   // remise en cours manuelle : pas de re-validation automatique
 
   // Cascade : valider la tranche entraîne la validation de ses phases pas encore
   // au même niveau (sinon elles restent "Planifié" indéfiniment malgré la tranche
@@ -1758,7 +1759,7 @@ function cascaderPhasesDepuisTranches(){
       const ofs = ofsProdDeTranche(t);
       if(ofs.length && ofs.some(o=>o.statut!=='termine')) return;
     }
-    state.phases.filter(p=>p.tid===t.id).forEach(p=>{
+    state.phases.filter(p=>p.tid===t.id && !p.rouverte).forEach(p=>{
       if(t.statut_erp==='livre'){
         if(p.statut!=='livre'){ p.statut='livre'; p.date_livre=p.date_livre||today; if(!p.date_termine) p.date_termine=today; count++; }
       } else {
@@ -1783,7 +1784,16 @@ function quickStatutPhase(id, newStatut, e){
   const p = state.phases.find(x=>x.id===id);
   if(!p) return;
   const today = new Date().toISOString().slice(0,10);
+  const tr = state.tranches.find(t=>t.id===p.tid);
+  const rouvrir = (newStatut==='planifie'||newStatut==='en_cours');
+  // Rouvrir une phase d'une tranche « Terminé / Livré » : la tranche est rouverte aussi, sinon les règles
+  // automatiques (tranche terminée → phases terminées) remettraient la phase en Terminé au prochain chargement.
+  if(rouvrir && tr && (tr.statut_erp==='termine'||tr.statut_erp==='livre')){
+    if(!confirm('La tranche « '+tr.nom+' » est déclarée '+(tr.statut_erp==='livre'?'Livrée':'Terminée')+'.\n\nRepasser cette phase en « '+(newStatut==='en_cours'?'En cours':'Planifié')+' » rouvre aussi la tranche (statut En cours).\n\nContinuer ?')) return;
+    tr.statut_erp = 'en_cours'; tr.date_livre = null; tr.rouverte = today;
+  }
   p.statut = newStatut;
+  p.rouverte = rouvrir ? today : '';      // choix manuel : les validations automatiques ne le contredisent plus
   if(newStatut==='termine') p.date_termine = today;
   if(newStatut==='livre')   { p.statut='livre'; p.date_livre = today; }
   scheduleSave();
@@ -2536,6 +2546,7 @@ async function loadFromSheets(opts) {
       loadDATESSource();
       loadFermetures();
       setTimeout(()=>{ try{ if(state._datesErpOk){ _creationDATESTentatives = 0; creerTranchesDepuisDATES(); } }catch(e){} }, 1500);
+      if(!_dossiersSyncLance){ _dossiersSyncLance=true; setTimeout(syncDossiersQuotidienne, 6000); }   // une fois par jour pour tout le monde
       if(!_finUsinageLance){ _finUsinageLance=true; syncFinUsinageAuto(); }   // une seule fois au démarrage (ensuite : toutes les 15 min), pas à chaque rechargement
       saveLS();
       _sheetsLoaded = true;
@@ -3944,7 +3955,7 @@ function autoTerminerPhasesParOF(){
   const today = new Date().toISOString().slice(0,10), trParId = new Map(state.tranches.map(t=>[t.id,t]));
   let n = 0;
   (state.phases||[]).forEach(ph=>{
-    if(ph.statut==='termine' || ph.statut==='livre') return;
+    if(ph.statut==='termine' || ph.statut==='livre' || ph.rouverte) return;
     const tr = trParId.get(ph.tid); if(!tr || tr.statut_erp==='livre') return;
     const l = lignesPlanDePhase(tr, ph);
     if(!l || !l.length || !l.every(x=>x.termine)) return;
@@ -3979,6 +3990,7 @@ function autoTerminerTranchesUsinageSeul(){
   let count = 0;
   state.tranches.forEach(tr=>{
     if(tr.statut_erp==='termine' || tr.statut_erp==='livre') return;
+    if(tr.rouverte || state.phases.some(p=>p.tid===tr.id && p.rouverte && p.statut!=='termine' && p.statut!=='livre')) return;   // remise en cours à la main
     const rows = dMap.get((tr.nom||'').trim().toLowerCase());
     if(!rows || !rows.length) return;
     if(!rows.some(d=>d.besoin_atelier)) return;      // pas de besoin atelier
@@ -4386,7 +4398,7 @@ function openFicheProjet(cid){
   const sep = label => `<tr><td colspan="2" style="padding:10px 0 4px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--text3);border-top:1px solid var(--border)">${label}</td></tr>`;
 
   let html = `<table style="width:100%;border-collapse:collapse">
-    ${sep('Identification')}
+    ${sep('Identification'+(canEdit('planning')?' <a href="#" onclick="syncChantiersDepuisDossiers({force:true});return false" style="float:right;text-transform:none;letter-spacing:0;font-weight:600;color:var(--blue)" title="Recopier adresse, MOE et MOA depuis le fichier DOSSIERS (source de référence)">↻ depuis DOSSIERS</a>':''))}
     ${row('🏷','Code',ch.code)}
     ${row('👷','Conducteur',ch.conduc)}
     ${row('📍','Adresse',ch.adresse)}
@@ -10363,6 +10375,51 @@ function _mapListe(map, v){
 // dans l'encart orange du Tableau de pilotage, au lieu d'être ignoré en silence.
 function _creationEtatSet(t){ state._creationEtat = t; state._creationEtatT = Date.now(); try{ renderDatesNonChargees(); }catch(e){} }
 window._creationEtatSet = _creationEtatSet;
+// ═══ FICHES CHANTIER ← fichier DOSSIERS (source de référence) ═══════════════════
+// Adresse, MOE, MOA (et code s'il manque) sont recopiés depuis DOSSIERS quand ils diffèrent.
+// Rapprochement par n° de dossier (code), sinon par nom. Une fois par session, au démarrage (ou à la demande).
+let _dossiersSyncLance = false;
+async function syncChantiersDepuisDossiers(opts){
+  opts = opts||{};
+  if(!canEdit('planning') || !(state.chantiers||[]).length) return 0;
+  let dossiers = (window.__dossiersCache && window.__dossiersCache.ok && Date.now()-window.__dossiersCache.t < 600000 && !opts.force) ? window.__dossiersCache.liste : null;
+  if(!dossiers){
+    const r = await fetch(APPS_SCRIPT_URL,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({action:'getDossiers'})}).then(x=>x.json());
+    if(!r.ok) throw new Error(r.error||'fichier DOSSIERS illisible');
+    dossiers = r.dossiers||[]; window.__dossiersCache = {ok:true, t:Date.now(), liste:dossiers};
+  }
+  if(!dossiers.length) return 0;
+  const parCode = new Map(), parNom = new Map();
+  dossiers.forEach(d=>{ const c=String(d.code||'').trim().toUpperCase(); if(c && !parCode.has(c)) parCode.set(c,d); const k=_cleCh(d.nom); if(k){ parNom.set(k, parNom.has(k) ? null : d); } });   // nom en double dans DOSSIERS → ambigu, ignoré
+  const net = v => String(v||'').replace(/\s+/g,' ').trim();
+  const changes = [];
+  state.chantiers.forEach(ch=>{
+    const d = (ch.code && parCode.get(String(ch.code).trim().toUpperCase())) || parNom.get(_cleCh(ch.nom)) || null;
+    if(!d) return;
+    const modifs = [];
+    ['adresse','moe','moa'].forEach(f=>{ const v = net(d[f]); if(v && v!==net(ch[f])){ modifs.push(f+' : « '+net(ch[f])+' » → « '+v+' »'); ch[f] = v; } });
+    if(!net(ch.code) && net(d.code)){ ch.code = net(d.code); modifs.push('code → '+ch.code); }
+    if(modifs.length) changes.push(ch.nom+' — '+modifs.join(' ; '));
+  });
+  if(changes.length){
+    console.log('DOSSIERS → fiches chantier :', changes);
+    _evt && _evt('DOSSIERS → ERP : '+changes.length+' chantier(s) mis à jour');
+    scheduleSave(); try{ renderAll(); }catch(e){}
+    if(opts.force) alert(changes.length+' fiche(s) chantier mise(s) à jour depuis DOSSIERS :\n\n'+changes.slice(0,15).join('\n')+(changes.length>15?'\n…':''));
+    else toast('📇 '+changes.length+' fiche(s) chantier mise(s) à jour depuis DOSSIERS');
+  } else if(opts.force) toast('Fiches chantier déjà à jour avec DOSSIERS');
+  return changes.length;
+}
+window.syncChantiersDepuisDossiers = syncChantiersDepuisDossiers;
+// Une fois par jour (tous postes confondus) : le serveur donne le « jeton » au premier poste qui ouvre l'ERP
+async function syncDossiersQuotidienne(){
+  try{
+    if(!canEdit('planning')) return;
+    const j = await fetch(APPS_SCRIPT_URL,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({action:'jetonSyncDossiers'})}).then(x=>x.json());
+    if(!j || !j.ok || !j.aFaire) return;          // déjà fait aujourd'hui (ou serveur pas à jour)
+    await syncChantiersDepuisDossiers();
+  }catch(e){ console.warn('DOSSIERS → ERP :', e); }
+}
 async function creerTranchesDepuisDATES(opts){
   if(_creationDATESEnCours && Date.now()-(window.__creationDebut||0) < 45000) return;   // un passage resté bloqué > 45 s est abandonné
   _creationDATESEnCours = true; window.__creationDebut = Date.now(); _creationEtatSet('en cours…');
