@@ -1025,9 +1025,8 @@ body.ro .toolbar .btn-primary,body.ro .btn-red,body.ro button[onclick^="openEdit
         <input type="date" id="mr-bl-date"/>
       </div>
     </div>
-    <div class="field-2" style="margin-bottom:12px">
+    <div style="margin-bottom:12px">
       <div class="field"><label>Contrôlé par</label><input type="text" id="mr-controle-par" list="mr-noms-list" autocomplete="off" placeholder="Nom de la personne qui a contrôlé la livraison"/></div>
-      <div class="field"><label>Mis en stock par</label><input type="text" id="mr-stock-par" list="mr-noms-list" autocomplete="off" placeholder="Nom de la personne qui a rangé la marchandise"/></div>
       <datalist id="mr-noms-list"></datalist>
     </div>
     <div id="mr-info" class="info-box" style="display:none">Sélectionnez une commande pour afficher ses lignes.</div>
@@ -1098,6 +1097,7 @@ body.ro .toolbar .btn-primary,body.ro .btn-red,body.ro button[onclick^="openEdit
     <div class="modal-footer">
       <button class="btn" onclick="closeModal('modal-bliv')">Annuler</button>
       <button class="btn" id="bliv-btn-brouillon" onclick="saveBLiv(false)">Enregistrer le brouillon</button>
+      <button class="btn" onclick="saveBLiv(false, true)" title="Enregistre le brouillon et l'imprime avec le filigrane PROVISOIRE (préparation du chargement) — aucune sortie de stock">Brouillon + 🖨 provisoire</button>
       <button class="btn btn-primary" id="bliv-btn-valider" onclick="saveBLiv(true)">✓ Valider + imprimer</button>
     </div>
   </div>
@@ -1130,7 +1130,6 @@ body.ro .toolbar .btn-primary,body.ro .btn-red,body.ro button[onclick^="openEdit
     <h2 id="mpb-title">Bon de réception</h2>
     <div class="no-print rw" id="mpb-noms" style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:12px;padding:10px 12px;background:var(--bg);border:1px solid var(--border);border-radius:8px">
       <div class="field" style="margin:0;flex:1;min-width:200px"><label>Contrôlé par</label><input type="text" id="mpb-controle-par" list="mr-noms-list" autocomplete="off"/></div>
-      <div class="field" style="margin:0;flex:1;min-width:200px"><label>Mis en stock par</label><input type="text" id="mpb-stock-par" list="mr-noms-list" autocomplete="off"/></div>
       <button class="btn btn-primary" onclick="enregistrerNomsBR()">Enregistrer</button>
     </div>
     <div id="mpb-body"></div>
@@ -1347,6 +1346,7 @@ async function init() {
   renderMetrics();
   renderReappro();
   try { renderLivraisons(); } catch(e) { console.warn(e); }   // l'écran Bons de livraison peut être ouvert avant la fin du chargement
+  if (state._chargeOk && !document.body.classList.contains('ro')) { try { purgerArticlesTemporaires(); } catch(e) { console.warn(e); } }
   setSyncPill('ok','Synchronisé');
   document.getElementById('rt-label').textContent = 'Connecté';
 }
@@ -1765,13 +1765,13 @@ function genNumeroCde() {
 // N° de bon de réception : BR-AAAA-001, 002… Le compteur se base sur le n° BR généré à chaque réception (champ brNumero), même si le champ a été retouché à la main ;
 // les anciens n° REC-AAAA-… restent comptés pour ne jamais repartir à 001.
 function genNumeroBL() {
-  const annee = new Date().getFullYear();
-  const re = new RegExp('^(?:BR|REC)-'+annee+'-(\\d+)$','i');
+  const annee = new Date().getFullYear(), aa = String(annee).slice(-2);
+  const re = new RegExp('^(?:BR|REC)-(?:'+annee+'|'+aa+')-(\\d+)$','i');   // BR-26-09 (nouveau) ou BR-2026-008 (ancien)
   let max = 0;
   state.receptions.forEach(r=>{
     [r.brNumero, r.blNumero].forEach(v=>{ const m = String(v||'').trim().match(re); if (m) max = Math.max(max, parseInt(m[1],10)); });
   });
-  return `BR-${annee}-${String(max+1).padStart(3,'0')}`;
+  return `BR-${aa}-${String(max+1).padStart(2,'0')}`;
 }
 function populateFournSelects() {
   const opts = ['<option value="">— Sélectionner —</option>',
@@ -3619,7 +3619,6 @@ let _mpbRecId = null;
 function enregistrerNomsBR() {
   const r = state.receptions.find(x=>x.id===_mpbRecId); if (!r) return;
   r.controlePar = document.getElementById('mpb-controle-par').value.trim();
-  r.misEnStockPar = document.getElementById('mpb-stock-par').value.trim();
   document.getElementById('mpb-body').innerHTML = buildPrintBL(r, state.fournisseurs.find(f=>f.id===r.fournId));
   saveData();
   toast('✅ ' + (r.brNumero||r.blNumero) + ' : noms enregistrés');
@@ -3633,7 +3632,7 @@ function openPrintBL(id) {
   _mpbRecId = r.id;
   remplirNomsReception();
   document.getElementById('mpb-controle-par').value = r.controlePar || '';
-  document.getElementById('mpb-stock-par').value = r.misEnStockPar || '';
+
   document.getElementById('modal-print-bl').classList.add('show');
 }
 // Logo de l'entreprise : repris de l'en-tête de la page (même image que sur la commande imprimée)
@@ -3676,7 +3675,6 @@ function buildPrintBL(r, fourn) {
     </table>
     <div class="bl-sigs">
       <div class="bl-sig-box">Contrôlé par${r.controlePar?`<div style="font-size:12px;font-weight:400;margin-top:8px">${esc(r.controlePar)}</div>`:''}</div>
-      <div class="bl-sig-box">Mis en stock par${r.misEnStockPar?`<div style="font-size:12px;font-weight:400;margin-top:8px">${esc(r.misEnStockPar)}</div>`:''}</div>
     </div>
     <div style="font-size:10px;color:#555;margin-top:10px;border-top:1px solid #ccc;padding-top:6px">Bon de réception créé${r.creePar?' par <b>'+esc(r.creePar)+'</b>':''}${cree?' le <b>'+cree+'</b>':''}. ${r.degrade?'Réception en mode dégradé (sans bon de commande) : marchandise déposée à l\'emplacement indiqué, non entrée en stock.':'Marchandise contrôlée et mise en stock aux emplacements indiqués.'}</div>
   </div>`;
@@ -4145,7 +4143,7 @@ function renderArticleMetrics() {
   const sousSeuil = articlesStandards().filter(a=>a.seuil_mini>0 && stockActuelArticle(a.designation).total <= a.seuil_mini).length;
   document.getElementById('article-metrics').innerHTML = `
     <div class="metric"><div class="metric-k">Articles standards</div><div class="metric-v">${articlesStandards().length}</div></div>
-    <div class="metric"><div class="metric-k">Articles temporaires</div><div class="metric-v">${articlesTemporaires().length}</div></div>
+    <div class="metric"><div class="metric-k">Articles temporaires</div><div class="metric-v">${articlesTemporaires().filter(a=>!a.archive_le).length}</div></div>
     <div class="metric"><div class="metric-k">Au mini ou sous le mini</div><div class="metric-v${sousSeuil>0?' warn':' ok'}">${sousSeuil}</div></div>`;
 }
 // Tri du tableau récap articles (colonnes cliquables, comme demandé :
@@ -4166,23 +4164,30 @@ function flecheTriArticles(col) {
 
 function renderArticlesTemporaires() {
   const q=(document.getElementById('article-search')?.value||'').toLowerCase();
-  const liste = articlesTemporaires().filter(a=>!q || a.designation.toLowerCase().includes(q) || (a.chantier_nom||'').toLowerCase().includes(q));
+  const voirArch = !!window._artTempArchives;
+  const tous = articlesTemporaires().filter(a=>!q || a.designation.toLowerCase().includes(q) || (a.chantier_nom||'').toLowerCase().includes(q));
+  const nbArch = tous.filter(a=>a.archive_le).length;
+  const liste = tous.filter(a=>voirArch ? true : !a.archive_le);
   const el = document.getElementById('article-list');
-  if (!liste.length) { el.innerHTML = '<div style="padding:2rem;text-align:center;color:var(--text3)">Aucun article temporaire. Ils sont créés automatiquement à la réception d\'un produit non standard.</div>'; return; }
+  const bandeau = `<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 10px;padding:8px 12px;background:var(--blue-bg,#EEF4FB);border:1px solid var(--border);border-radius:8px;font-size:12px;color:var(--text2)">
+    <span>ℹ Les articles temporaires ne sont pas supprimés : « ✕ » les <b>archive</b>, et ils sont <b>conservés ${ARTICLES_TEMP_CONSERVATION_MOIS} mois</b> après l'archivage pour la traçabilité des mouvements de stock, puis supprimés automatiquement.</span>
+    <label style="margin-left:auto;display:flex;align-items:center;gap:5px;white-space:nowrap"><input type="checkbox" ${voirArch?'checked':''} onchange="window._artTempArchives=this.checked;renderArticles()"/> Afficher les archivés (${nbArch})</label></div>`;
+  if (!liste.length) { el.innerHTML = bandeau + '<div style="padding:2rem;text-align:center;color:var(--text3)">Aucun article temporaire. Ils sont créés automatiquement à la réception d\'un produit non standard.</div>'; return; }
   liste.sort((a,b)=>(a.chantier_nom||'').localeCompare(b.chantier_nom||'','fr') || a.designation.localeCompare(b.designation,'fr'));
-  el.innerHTML = `<div class="table-wrap"><table class="stock-table"><thead><tr><th>Désignation</th><th>Projet</th><th>Stock</th><th>Emplacement</th><th>Fournisseur</th><th>Créé le</th><th></th></tr></thead><tbody>` +
+  el.innerHTML = bandeau + `<div class="table-wrap"><table class="stock-table"><thead><tr><th>Désignation</th><th>Projet</th><th>Stock</th><th>Emplacement</th><th>Fournisseur</th><th>Créé le</th><th></th></tr></thead><tbody>` +
     liste.map(a=>{
       const lots = state.stock_mp.filter(s=>s.articleId===a.id && s.statut==='en_stock');
       const total = lots.reduce((t,l)=>t+(Number(l.quantite)||0),0);
       const empl = [...new Set(lots.filter(l=>l.emplacementId && (Number(l.quantite)||0)>0.001).map(l=>libelleEmplacement(l.emplacementId)))].join(', ') || '—';
-      return `<tr><td style="font-weight:500">${esc(a.designation)} <span class="badge badge-orange">Temporaire</span></td>
+      return `<tr${a.archive_le?' style="opacity:.6"':''}><td style="font-weight:500">${esc(a.designation)} <span class="badge badge-orange">Temporaire</span>${a.archive_le?` <span class="badge" title="Archivé le ${fmtDate(a.archive_le)}${a.archive_par?' par '+esc(a.archive_par):''}">archivé · supprimé le ${fmtDate(finConservationTemp(a))}</span>`:''}</td>
         <td>${esc(a.chantier_nom||'—')}</td>
         <td style="font-family:'DM Mono',monospace">${fmtQte(total)} ${esc(a.unite||'')}</td>
         <td style="font-size:12px;color:var(--text2)">${esc(empl)}</td>
         <td style="font-size:12px;color:var(--text2)">${esc(a.fournisseur_nom||'—')}</td>
         <td style="font-size:12px;color:var(--text3)">${a.created_at?fmtDate(a.created_at.slice(0,10)):'—'}</td>
         <td style="white-space:nowrap"><button class="btn btn-sm" onclick="promouvoirArticleTemporaire('${a.id}')" title="Transformer en article standard de la base">→ Standard</button>
-          <button class="btn btn-sm btn-red" onclick="supprimerArticleTemporaire('${a.id}')">✕</button></td></tr>`;
+          <button class="btn btn-sm" onclick="voirMouvementsArticle(${esc(JSON.stringify(a.designation))})" title="Historique des mouvements de stock">📜</button>
+          ${a.archive_le?`<button class="btn btn-sm" onclick="desarchiverArticleTemporaire('${a.id}')" title="Remettre dans la liste active">↺</button>`:`<button class="btn btn-sm btn-red" onclick="supprimerArticleTemporaire('${a.id}')" title="Archiver (conservé ${ARTICLES_TEMP_CONSERVATION_MOIS} mois)">✕</button>`}</td></tr>`;
     }).join('') + '</tbody></table></div>';
 }
 function promouvoirArticleTemporaire(id) {
@@ -4193,12 +4198,30 @@ function promouvoirArticleTemporaire(id) {
   state.stock_mp.forEach(s=>{ if (s.articleId===id) { s.type='standard'; s.chantier_id=''; s.chantier_nom=''; } });
   saveData(); renderArticles(); renderStock(); toast('Article passé en standard');
 }
+// Articles temporaires : jamais supprimés tout de suite. « ✕ » les ARCHIVE ; ils restent dans la base (traçabilité des
+// mouvements de stock) pendant ARTICLES_TEMP_CONSERVATION_MOIS mois après l'archivage, puis sont supprimés automatiquement.
+const ARTICLES_TEMP_CONSERVATION_MOIS = 6;
+function finConservationTemp(a) { if (!a || !a.archive_le) return ''; const d = new Date(a.archive_le+'T12:00:00'); d.setMonth(d.getMonth()+ARTICLES_TEMP_CONSERVATION_MOIS); return isoLocal(d); }
 function supprimerArticleTemporaire(id) {
   const a = state.articles.find(x=>x.id===id); if (!a) return;
   const reste = state.stock_mp.filter(s=>s.articleId===id && s.statut==='en_stock' && (Number(s.quantite)||0)>0.001).length;
-  if (!confirm('Supprimer l\'article temporaire « '+a.designation+' » ?'+(reste?'\nIl a encore du stock : les lignes de stock restent visibles dans l\'onglet Stock.':''))) return;
-  state.articles = state.articles.filter(x=>x.id!==id);
-  saveData(); renderArticles(); toast('Article temporaire supprimé');
+  const fin = new Date(); fin.setMonth(fin.getMonth()+ARTICLES_TEMP_CONSERVATION_MOIS);
+  if (!confirm('Archiver l\'article temporaire « '+a.designation+' » ?\n\nIl disparaît de la liste active mais reste conservé '+ARTICLES_TEMP_CONSERVATION_MOIS+' mois (jusqu\'au '+fmtDate(isoLocal(fin))+') pour la traçabilité des mouvements de stock, puis il est supprimé automatiquement.'+(reste?'\n\nIl a encore du stock : les lignes de stock restent visibles dans l\'onglet Stock.':''))) return;
+  a.archive_le = isoLocal(new Date()); a.archive_par = (_user && (_user.nom||_user.login)) || '';
+  saveData(); renderArticles(); toast('Article temporaire archivé (conservé '+ARTICLES_TEMP_CONSERVATION_MOIS+' mois)');
+}
+function desarchiverArticleTemporaire(id) {
+  const a = state.articles.find(x=>x.id===id); if (!a) return;
+  delete a.archive_le; delete a.archive_par; saveData(); renderArticles(); toast('Article réactivé');
+}
+// Purge : articles temporaires archivés depuis plus de 6 mois (une fois au chargement)
+function purgerArticlesTemporaires() {
+  const auj = isoLocal(new Date());
+  const avant = state.articles.length;
+  state.articles = state.articles.filter(a=>!(a.type==='temporaire' && a.archive_le && finConservationTemp(a) <= auj));
+  const n = avant - state.articles.length;
+  if (n) { saveData(); console.log('Articles temporaires purgés (archivés depuis plus de '+ARTICLES_TEMP_CONSERVATION_MOIS+' mois) :', n); }
+  return n;
 }
 function renderArticles() {
   renderArticleMetrics();
@@ -5410,10 +5433,11 @@ function buildPrintBS(x) {
 const BLIV_EXPEDITEUR = ['CHARPENTE MENUISERIE ROUSSEAU','9 CHEMIN DU TOUR DU BOIS','49770 LONGUENÉE-EN-ANJOU'];
 let _blivEdit = null, _blivNb = 0, _blivOptions = [], _blivEnvoi = false;
 function genNumeroBLiv() {
-  const annee = new Date().getFullYear(), re = new RegExp('^BL-'+annee+'-(\\d+)$','i');
+  // BL-26-05 : année sur 2 chiffres (repart à 01 au 1er janvier) ; les anciens BL-2026-NNN comptent dans la suite
+  const annee = new Date().getFullYear(), aa = String(annee).slice(-2), re = new RegExp('^BL-(?:'+annee+'|'+aa+')-(\\d+)$','i');
   let max = 0;
   [...(state.bons_livraison||[]).map(b=>b.numero), ...(state.bls_erp||[]).map(b=>b.num)].forEach(n=>{ const m = String(n||'').trim().match(re); if (m) max = Math.max(max, parseInt(m[1],10)); });
-  return `BL-${annee}-${String(max+1).padStart(3,'0')}`;
+  return `BL-${aa}-${String(max+1).padStart(2,'0')}`;
 }
 function chantierParId(id) { return (state.chantiers||[]).find(c=>c.id===id) || null; }
 // Options de la liste « Article » pour un chantier : stock du projet, stock standard, catalogue standard hors stock
@@ -5546,7 +5570,7 @@ function lignesBLivSaisies() {
   });
   return out;
 }
-async function saveBLiv(valider) {
+async function saveBLiv(valider, imprimerBrouillon) {
   if (_blivEnvoi) return;
   const chantierId = document.getElementById('bliv-chantier').value;
   const c = chantierParId(chantierId);
@@ -5587,7 +5611,7 @@ async function saveBLiv(valider) {
   Object.assign(b, donnees);
   if (valider) validerStockBLiv(b, lignes);
   closeModal('modal-bliv');
-  await enregistrerBLiv(b, valider);
+  await enregistrerBLiv(b, valider || !!imprimerBrouillon);
 }
 // Sortie du stock des lignes 📦 (une seule fois : à la validation)
 function validerStockBLiv(b, lignesSaisies) {
@@ -5698,7 +5722,7 @@ function renderLivraisons() {
       const lg = b.lignes||[];
       const resume = lg.slice(0,2).map(l=>esc(l.designation)+' ('+fmtQte(l.quantite)+' '+esc(l.unite||'')+')').join(', ') + (lg.length>2 ? ' <span style="color:var(--text3)">+ '+(lg.length-2)+' autre(s)</span>' : '');
       const actions = b.statut==='brouillon'
-        ? `<button class="btn btn-sm rw" onclick="openEditBLiv('${b.id}')">✎ Modifier</button> <button class="btn btn-sm btn-primary rw" onclick="validerBLiv('${b.id}')">✓ Valider + imprimer</button> <button class="btn btn-sm rw" title="Annuler ce brouillon" onclick="annulerBLiv('${b.id}')">✕</button>`
+        ? `<button class="btn btn-sm" onclick="openPrintBLiv('${b.id}')" title="Imprimer le brouillon (filigrane PROVISOIRE) pour la préparation du chargement">🖨 Provisoire</button> <button class="btn btn-sm rw" onclick="openEditBLiv('${b.id}')">✎ Modifier</button> <button class="btn btn-sm btn-primary rw" onclick="validerBLiv('${b.id}')">✓ Valider + imprimer</button> <button class="btn btn-sm rw" title="Annuler ce brouillon" onclick="annulerBLiv('${b.id}')">✕</button>`
         : `<button class="btn btn-sm" onclick="openPrintBLiv('${b.id}')">🖨 BL</button>${b.statut==='valide'?` <button class="btn btn-sm rw" title="Repasser ce BL en brouillon pour le modifier (les articles sortis du stock y reviennent, puis ressortent à la nouvelle validation)" onclick="rouvrirBLiv('${b.id}')">✎ Modifier</button> <button class="btn btn-sm rw" title="Annuler ce BL" onclick="annulerBLiv('${b.id}')">✕</button>`:''}`;
       let h = `<tr style="cursor:pointer${b.statut==='annule'?';opacity:.55':''}" onclick="toggleBLiv('${b.id}')">
         <td><span class="chevron${b.open?' open':''}">▶</span></td>
@@ -5724,7 +5748,7 @@ function renderLivraisons() {
 }
 function openPrintBLiv(id) {
   const b = state.bons_livraison.find(x=>x.id===id); if (!b) return;
-  document.getElementById('mpbliv-title').textContent = 'Bon de livraison — '+b.numero;
+  document.getElementById('mpbliv-title').textContent = 'Bon de livraison — '+b.numero+(b.statut==='brouillon'?' (brouillon — PROVISOIRE, pour la préparation)':'');
   document.getElementById('mpbliv-body').innerHTML = buildPrintBLiv(b);
   document.getElementById('modal-print-bliv').classList.add('show');
 }
@@ -5735,7 +5759,9 @@ function buildPrintBLiv(b) {
   const vides = Math.max(0, 18 - lg.length);
   const dest = String(b.destinataire||b.chantierNom||'').split('\n').map(x=>esc(x)).join('<br>');
   const ligneInfo = (lib, v) => `<div style="display:flex;gap:8px;margin:3px 0;font-size:12px"><span style="font-weight:700;text-decoration:underline;min-width:78px">${lib}</span><span>${esc(v||'')}</span></div>`;
-  return `<div class="bl-print-wrap" style="font-family:Arial,sans-serif;color:#000">
+  const provisoire = b.statut==='brouillon';
+  return `<div class="bl-print-wrap" style="font-family:Arial,sans-serif;color:#000;position:relative">
+    ${provisoire?`<div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none;z-index:5;overflow:hidden"><div style="transform:rotate(-35deg);font-size:110px;font-weight:900;letter-spacing:.08em;color:rgba(200,0,0,.13);border:10px solid rgba(200,0,0,.13);padding:6px 40px;border-radius:18px;white-space:nowrap;-webkit-print-color-adjust:exact;print-color-adjust:exact">PROVISOIRE</div></div>`:''}
     <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:3px solid #1A4F8A;padding-bottom:8px">
       <div>
         ${logo?`<img src="${logo}" alt="Rousseau" style="height:58px;display:block;margin-bottom:4px"/>`:'<div style="font-size:18px;font-weight:800;color:#1A4F8A">ROUSSEAU</div>'}
@@ -5758,9 +5784,9 @@ function buildPrintBLiv(b) {
       ${ligneInfo('Chauffeur :', b.chauffeur)}${ligneInfo('Camion :', b.camion)}${ligneInfo('Référence :', b.reference)}
     </div>
     <table class="bl-lignes" style="border:1.5px solid #333">
-      <thead><tr><th style="background:#e6e6e6;font-size:11.5px;padding:6px 10px;border:1px solid #333">Désignation</th><th style="background:#e6e6e6;font-size:11.5px;padding:6px 10px;width:130px;text-align:right;border:1px solid #333">Quantité</th></tr></thead>
-      <tbody>${lg.map(l=>`<tr><td style="border-left:1px solid #333;border-right:1px solid #333;border-top:none;border-bottom:1px dotted #bbb;font-size:12px">${esc(l.designation)}</td><td class="r" style="border-right:1px solid #333;border-top:none;border-bottom:1px dotted #bbb;font-size:12px">${fmtQte(l.quantite)} ${esc(l.unite||'')}</td></tr>`).join('')}
-      ${Array.from({length:vides}).map(()=>`<tr><td style="border-left:1px solid #333;border-right:1px solid #333;border-top:none;border-bottom:1px dotted #ddd;height:18px">&nbsp;</td><td style="border-right:1px solid #333;border-top:none;border-bottom:1px dotted #ddd"></td></tr>`).join('')}</tbody>
+      <thead><tr><th style="background:#e6e6e6;font-size:11.5px;padding:6px 10px;border:1px solid #333">Désignation</th><th style="background:#e6e6e6;font-size:11.5px;padding:6px 10px;width:130px;text-align:right;border:1px solid #333">Quantité</th><th style="background:#e6e6e6;font-size:11.5px;padding:6px 6px;width:60px;text-align:center;border:1px solid #333">Chargé</th></tr></thead>
+      <tbody>${lg.map(l=>`<tr><td style="border-left:1px solid #333;border-right:1px solid #333;border-top:none;border-bottom:1px dotted #bbb;font-size:12px">${esc(l.designation)}</td><td class="r" style="border-right:1px solid #333;border-top:none;border-bottom:1px dotted #bbb;font-size:12px">${fmtQte(l.quantite)} ${esc(l.unite||'')}</td><td style="border-right:1px solid #333;border-top:none;border-bottom:1px dotted #bbb;text-align:center"><span style="display:inline-block;width:13px;height:13px;border:1.5px solid #333;border-radius:2px;vertical-align:middle"></span></td></tr>`).join('')}
+      ${Array.from({length:vides}).map(()=>`<tr><td style="border-left:1px solid #333;border-right:1px solid #333;border-top:none;border-bottom:1px dotted #ddd;height:18px">&nbsp;</td><td style="border-right:1px solid #333;border-top:none;border-bottom:1px dotted #ddd"></td><td style="border-right:1px solid #333;border-top:none;border-bottom:1px dotted #ddd"></td></tr>`).join('')}</tbody>
     </table>
     <div class="bl-sigs" style="gap:24px;margin-top:14px">
       <div><div style="font-weight:800;font-size:11.5px;margin-bottom:3px">Signature de l'expéditeur :</div><div class="bl-sig-box" style="border-radius:6px;min-height:70px"></div></div>
